@@ -62,7 +62,12 @@ fn search_memories_inner(
     // 全局记忆
     let global = store::load_user_memory(user_id);
     for (i, entry) in global.entries.iter().enumerate() {
-        if matches!(entry.lifecycle, store::MemoryLifecycle::Frozen | store::MemoryLifecycle::Trashed) { continue; }
+        if matches!(
+            entry.lifecycle,
+            store::MemoryLifecycle::Frozen | store::MemoryLifecycle::Trashed
+        ) {
+            continue;
+        }
         if stable_only && !recall_eligible(entry) {
             continue;
         }
@@ -83,7 +88,12 @@ fn search_memories_inner(
     if current_group_id > 0 {
         let group_user = store::load_group_user_memory(current_group_id, user_id);
         for (i, entry) in group_user.entries.iter().enumerate() {
-            if matches!(entry.lifecycle, store::MemoryLifecycle::Frozen | store::MemoryLifecycle::Trashed) { continue; }
+            if matches!(
+                entry.lifecycle,
+                store::MemoryLifecycle::Frozen | store::MemoryLifecycle::Trashed
+            ) {
+                continue;
+            }
             if stable_only && !recall_eligible(entry) {
                 continue;
             }
@@ -159,13 +169,6 @@ fn search_memories_inner(
 
     let mut results = retrieval::dual_path_retrieve(query, &documents, &embeddings, &config);
 
-    let doc_map: HashMap<String, String> = documents.into_iter().collect();
-    for result in &mut results {
-        if let Some(content) = doc_map.get(&result.id) {
-            result.content = content.clone();
-        }
-    }
-
     // 无状态遗忘曲线：陈旧的记忆被时间压低，常被想起的例外
     let mcfg = config::get().memory.clone();
     let fcfg = retrieval::forgetting::ForgettingConfig {
@@ -228,9 +231,9 @@ fn reinforce_hits(user_id: u64, group_id: u64, hits: &std::collections::HashSet<
         touched
     };
 
-    if let Err(error) = store::update_user_memory(user_id, |global| {
-        reinforce_file(&mut global.entries)
-    }) {
+    if let Err(error) =
+        store::update_user_memory(user_id, |global| reinforce_file(&mut global.entries))
+    {
         tracing::warn!(user_id, %error, "memory: global reinforcement persistence failed");
     }
     if group_id > 0
@@ -248,17 +251,25 @@ fn dual_path_bm25_only(
     top_k: usize,
 ) -> Vec<retrieval::RetrievalResult> {
     let results = retrieval::bm25::search(query, documents, top_k * 2);
+    let doc_map: HashMap<&str, &str> = documents
+        .iter()
+        .map(|(id, content)| (id.as_str(), content.as_str()))
+        .collect();
     results
         .into_iter()
         .take(top_k)
-        .map(|r| retrieval::RetrievalResult {
-            id: r.id.clone(),
-            content: documents
-                .iter()
-                .find(|(id, _)| id == &r.id)
-                .map(|(_, c)| c.clone())
-                .unwrap_or_default(),
-            score: r.score,
+        .map(|r| {
+            let id = r.id;
+            let content = doc_map
+                .get(id.as_str())
+                .copied()
+                .unwrap_or_default()
+                .to_owned();
+            retrieval::RetrievalResult {
+                id,
+                content,
+                score: r.score,
+            }
         })
         .collect()
 }

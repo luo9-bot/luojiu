@@ -69,11 +69,15 @@ pub(crate) fn dual_path_retrieve(
         config.bm25_weight,
     );
 
-    // 填充 content
-    let doc_map: HashMap<String, String> = memories.iter().cloned().collect();
+    // 只借用文档内容，避免为所有候选记忆提前复制一份完整字符串。
+    // 最终仅复制实际命中的结果。
+    let doc_map: HashMap<&str, &str> = memories
+        .iter()
+        .map(|(id, content)| (id.as_str(), content.as_str()))
+        .collect();
     for result in &mut fused {
-        if let Some(content) = doc_map.get(&result.id) {
-            result.content = content.clone();
+        if let Some(content) = doc_map.get(result.id.as_str()) {
+            result.content = (*content).to_owned();
         }
     }
 
