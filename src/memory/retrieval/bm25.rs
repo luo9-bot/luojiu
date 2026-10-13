@@ -29,47 +29,55 @@ pub(crate) fn search(
         return Vec::new();
     }
 
+    // 每个文档只分词一次：平均长度、IDF 和 TF 计算全部复用结果。
+    // 旧实现为这三个阶段分别分词，在记忆条目较多时会反复分配字符串。
+    let tokenized: Vec<(&String, Vec<String>)> = documents
+        .iter()
+        .map(|(id, content)| (id, tokenize(content)))
+        .collect();
+
     // 计算文档平均长度
-    let total_len: usize = documents.iter().map(|(_, c)| tokenize(c).len()).sum();
+    let total_len: usize = tokenized.iter().map(|(_, tokens)| tokens.len()).sum();
     let avg_len = total_len as f64 / documents.len() as f64;
 
     // 计算 IDF
     let n = documents.len() as f64;
-    let mut df: HashMap<String, usize> = HashMap::new();
-    for (_, content) in documents {
-        let tokens: std::collections::HashSet<String> = tokenize(content).into_iter().collect();
-        for token in tokens {
+    let mut df: HashMap<&str, usize> = HashMap::new();
+    for (_, tokens) in &tokenized {
+        let unique_tokens: std::collections::HashSet<&str> =
+            tokens.iter().map(String::as_str).collect();
+        for token in unique_tokens {
             *df.entry(token).or_insert(0) += 1;
         }
     }
 
-    let idf: HashMap<String, f64> = query_tokens
+    let idf: HashMap<&str, f64> = query_tokens
         .iter()
         .map(|token| {
-            let d = df.get(token).copied().unwrap_or(0) as f64;
+            let d = df.get(token.as_str()).copied().unwrap_or(0) as f64;
             let idf_val = ((n - d + 0.5) / (d + 0.5) + 1.0).ln();
-            (token.clone(), idf_val)
+            (token.as_str(), idf_val)
         })
         .collect();
 
     // 计算每个文档的 BM25 分数
     let mut results: Vec<Bm25Result> = documents
         .iter()
-        .map(|(id, content)| {
-            let doc_tokens = tokenize(content);
+        .zip(&tokenized)
+        .map(|((id, _), (_, doc_tokens))| {
             let doc_len = doc_tokens.len() as f64;
 
             // 计算每个查询词的 TF
-            let mut tf: HashMap<String, usize> = HashMap::new();
-            for token in &doc_tokens {
-                *tf.entry(token.clone()).or_insert(0) += 1;
+            let mut tf: HashMap<&str, usize> = HashMap::new();
+            for token in doc_tokens {
+                *tf.entry(token.as_str()).or_insert(0) += 1;
             }
 
             let mut score = 0.0;
             for qtoken in &query_tokens {
-                let tf_val = tf.get(qtoken).copied().unwrap_or(0) as f64;
+                let tf_val = tf.get(qtoken.as_str()).copied().unwrap_or(0) as f64;
                 if tf_val > 0.0 {
-                    let idf_val = idf.get(qtoken).copied().unwrap_or(0.0);
+                    let idf_val = idf.get(qtoken.as_str()).copied().unwrap_or(0.0);
                     let tf_norm =
                         (tf_val * (K1 + 1.0)) / (tf_val + K1 * (1.0 - B + B * doc_len / avg_len));
                     score += idf_val * tf_norm;
