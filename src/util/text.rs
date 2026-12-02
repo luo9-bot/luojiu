@@ -62,6 +62,14 @@ pub(crate) fn strip_cq_codes(text: &str) -> String {
     out.trim().to_string()
 }
 
+/// 这段文本有没有点她的名字
+///
+/// 纯字符串判据；`bot_name` 为空时恒为假（没配名字的实例不该"处处被点名"）。
+/// 批聚合的"指名即到"与感知层的"被叫到"共用这一处，避免两份逐字相同的副本分叉。
+pub(crate) fn mentions_name(text: &str, bot_name: &str) -> bool {
+    !bot_name.is_empty() && text.contains(bot_name)
+}
+
 /// 把一段文本规范成**缓存键**形态
 ///
 /// 目的：同一件事的不同写法应当命中同一个缓存项——去掉 CQ 码、折叠空白、

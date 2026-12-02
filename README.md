@@ -106,86 +106,88 @@ admin_qq: 123456789
 ### 整体数据流
 
 ```
-消息到达
-  ├─ 黑名单/防注入检查
-  ├─ 人物档案注册 & 情绪分析
-  ├─ 工作记忆记录
-  ├─ 表情包自动注册
-  └─ 批处理缓冲 (2s)
+消息到达（conversation::handle_group_msg / handle_private_msg）
+  ├─ 黑名单 / 防注入检查
+  ├─ 人物档案登记、工作记忆、表情包自动收集
+  └─ 并入对话流批次（state::BatchBuffer）
+       静默窗口 batch_timeout_ms、硬上限 batch_max_wait_ms、@ 或点名即到
 
-批处理
+批次到期（conversation::handler）
   ├─ 危机检测 → 强制回复
-  ├─ @bot 检测 → 强制回复
-  ├─ 配额检查
-  └─ Timing Gate (AI 子代理)
-       ├─ continue → Planner
-       ├─ no_reply → 沉默 + 冷却
-       └─ wait → 延迟重评估
+  ├─ 配额与冷却（quota）
+  └─ 语音合一（voice::speak_group / voice::speak_private）
+       一次调用里完成感知 → 决策（说话 / 沉默 / 表情包）→ 表达
+       工具循环：query_memory、query_person_info、send_sticker、
+                 say、finish、plan_next、catch_up、search_web
+       沉默是合法输出（ai::error::SilenceCause 记账）
 
-Planner (群聊多轮推理，最多10轮)
-  └─ 工具: reply, query_memory, query_person_info,
-           send_sticker, tool_search, finish
+心灵（mind）
+  ├─ stream：意识流入流（72h 消亡）
+  ├─ wake：回神，只兑现她自己留下的想起
+  ├─ diary：睡前整理沉淀日记
+  └─ social：群里的势（话题线程 / 注意力 / PairBond / 等待 / 被忽略感），
+             只做门控与感官注入，说不说仍由她在回神里决定
 
-Replyer (回复生成)
-  └─ 注入人格+记忆+情绪+表达习惯+活动状态+ASI反馈
-
-后处理
-  ├─ 输出安全检查 & emoji 过滤
+出口
+  ├─ 输出安全检查、emoji 与分段（sender）
   ├─ 打字延迟发送
-  ├─ 回复效果记录 & 人物事实提取
-  └─ 活动状态检测
+  └─ 回复效果记录（reply_effect）与人物事实回写
 ```
 
 ### 群聊 vs 私聊
 
 | 特性 | 群聊 | 私聊 |
 |------|------|------|
-| 决策路径 | Planner → Replyer（多轮工具调用） | 直接 `ai::chat` |
-| Timing Gate | 冷却/配额/决策 | 不使用 |
-| 工作记忆 | 群内所有用户消息流 | 单用户消息流 |
+| 决策路径 | `voice::speak_group`（回神 + 工具循环，可沉默/发图/定计划） | `voice::speak_private`（同一条语音管线与工具集） |
+| 批次 | 按对话流聚合，@ 或点名即到 | 同样按对话流聚合 |
+| 上下文 | 群历史、群里的势（`mind::social`）、群里谁在等 | 单人消息流与人物档案 |
 | 主动消息 | 群级冷却 | 需用户回复 |
 
-### 上下文注入链
+### 上下文与提示装配
 
-`build_context` 按序组装 16 层上下文：
-系统提示 → 自我记忆 → 长期记忆 → 群成员记忆 → 人格 → 情绪 → 心理状态 → 对话状态 → 日程 → Bot 最近消息 → 工作记忆 → 活动状态 → ASI 反馈 → 缺陷指令 → 危机干预 → 惩罚上下文
+提示在 `voice::build_system` 里按层拼装：框架 + 身份 + 边界 → 场景行（时间、在场者、
+谁在等）→ 计划块 → 风格块 → 群历史 → 感官（意识流、人物档案、联想回忆、群里的势）→
+本批消息。状态以第一人称体验句注入，不以系统指令注入（见 `SYSTEM_OVERVIEW.md` §5）。
 
 ## 核心模块
 
 | 模块 | 职责 |
 |------|------|
-| `conversation/` | 消息路由、批处理、上下文构建、命令处理 |
-| `timing_gate/` | 回复时机决策（continue/no_reply/wait） |
-| `planner/` | 多轮推理引擎，Deferred Tool Discovery |
-| `replyer/` | 回复生成，风格随机化 |
+| `conversation/` | 消息路由、批次聚合、对话流焦点、管理命令 |
+| `voice/` | 语音合一：群聊/私聊/回神/睡前整理与工具循环 |
+| `mind/` | 心灵：意识流、感官、回神、日记、人物档案、联想、社会世界模型 |
+| `ai/` | Provider、工具循环、类型、出口守门与静默原因 |
 | `memory/` | 长期记忆：SQLite + BM25 + 向量检索 + 知识图谱 |
-| `self_memory/` | 自我反思记忆（对话后反思、定期审查、空闲反思） |
-| `mental_state/` | 心理状态（担忧/考量/缺陷） |
+| `person_info/` | 人物档案：QQ 身份、关系、记忆点 |
+| `emoji/` | Unicode emoji 过滤与纯 emoji 判定 |
 | `emotion/` | 情绪系统（10 种状态、时间衰减） |
-| `personality/` | 人格系统（模板切换、traits 调整、快照管理） |
-| `person_info/` | 人物档案（自动回写用户事实） |
-| `working_memory/` | 群聊临时消息流（时间戳 + 窗口管理） |
-| `proactive/` | 主动消息（氛围参与、情绪驱动） |
-| `crisis/` | 危机检测（AI 判断 + 置信度，无频率限制） |
+| `crisis/` | 危机检测（关键词粗筛 + AI 判断，无频率限制） |
 | `reply_effect/` | 回复效果追踪 + ASI 评分 + LLM Judge |
 | `learner/` | 表达学习（情境→表达模式、黑话挖掘） |
 | `sticker/` | 表情包系统（VLM 网格选择、自动收集、内容过滤） |
 | `vision/` | DeepSeek 原生识图及兼容视觉 API |
 | `activity/` | 活动状态（训练/吃饭/睡觉等） |
+| `personal_tasks/` | 个人任务：把计划与社交承诺转成可推进的执行状态 |
 | `conversation_end/` | 对话结束检测 |
 | `schedule/` | 日/周/月计划自动生成与推送 |
+| `cron/` | 解析她回复里的定时任务请求并注册（需 `plugin` feature） |
+| `working_memory/` | 群聊临时消息流（时间戳 + 窗口管理） |
+| `archive/` | 工作记忆与长期记忆归档 |
 | `quota/` | 分时段回复配额 + 兴趣分 |
-| `anti_injection/` | 防注入（11 个子模块，多层安全检查） |
+| `anti_injection/` | 防注入（多子模块、贝叶斯评分 + Shadow Sandbox） |
 | `admin/` | REST API 管理后台 + 前端 UI |
-| `typo/` | 错别字生成（拼音+字频） |
-| `emoji/` | Unicode emoji 过滤 |
-| `blocklist/` | 用户黑名单管理 |
-| `ai/` | AI API 调用（OpenAI 兼容协议） |
-| `prompt/` | Prompt 模板管理器 |
-| `runtime/` | 运行时：工具注册、请求类型、历史截断、去重 |
-| `crypto/` | ECC 密钥对管理 |
+| `extension/` | 扩展注册表与隔离进程运行时（Bus 协议） |
+| `prompt/` | Prompt 模板管理、历史版本与热重载 |
+| `runtime/` | 回复去重（`reply_dedup`） |
 | `sender/` | 消息发送（分段、打字延迟、emoji 过滤） |
-| `config/` | 配置加载与管理 |
+| `db/` | 唯一权威状态库（SQLite/WAL）与旧 JSON 迁移（`db/legacy.rs`） |
+| `state/` | 主循环线程本地状态（批次、门禁）与共享状态 |
+| `config/` | 配置加载、保存与热重载 |
+| `util/` | 时间、文本、JSON、HTTP、文件、同步工具 |
+| `circadian.rs` / `social_battery.rs` / `tracking.rs` | 昼夜节律、社交电量、Token 用量 |
+
+> 旧的 `planner/`、`replyer/`、`timing_gate/`、`personality/`、`self_memory/`、
+> `mental_state/` 已退役，由 `voice/` + `mind/` 取代（见 `SYSTEM_OVERVIEW.md` §5.3）。
 
 ## 数据存储
 

@@ -44,11 +44,14 @@ pub(crate) const ALL_TOOL_NAMES: &[&str] = &[
     "finish_plan",
 ];
 
-/// 判断字符是否为中日韩文字或全角标点
+/// 判断字符是否为中日韩文字、CJK 标点或全角形式
 ///
 /// 用于识别"工具名后面直接接中文正文"的粘连形态：正常发言里
 /// 不会出现 `finish那个…`，但泄漏的内心独白几乎都长这样。
-fn is_cjk(ch: char) -> bool {
+///
+/// 与 `anti_injection::unicode::is_cjk` **不是同一判据**：那边只判表意文字
+/// （含扩展区），这里必须同时覆盖全角与标点，否则 `finish：` 这类泄漏漏网。
+fn is_cjk_or_fullwidth(ch: char) -> bool {
     matches!(ch,
         '\u{3000}'..='\u{303f}'   // CJK 标点
         | '\u{4e00}'..='\u{9fff}' // CJK 统一表意
@@ -106,13 +109,15 @@ pub(crate) fn detect_leaked_tool_call<'n>(text: &str, tool_names: &[&'n str]) ->
             return Some(name);
         }
         // 粘连形态：工具名后面直接跟中文（`finish那个…`）
-        if rest.chars().next().is_some_and(is_cjk) {
+        if rest.chars().next().is_some_and(is_cjk_or_fullwidth) {
             return Some(name);
         }
         // 空格接中文形态：`finish 一条转发过来的消息…`
         // 只在工具名后确实是空白（而非直接接英文单词）时成立，
         // 因此 `finisher!`、`finish the game` 这类不会误伤。
-        if rest.starts_with(char::is_whitespace) && after.chars().next().is_some_and(is_cjk) {
+        if rest.starts_with(char::is_whitespace)
+            && after.chars().next().is_some_and(is_cjk_or_fullwidth)
+        {
             return Some(name);
         }
     }

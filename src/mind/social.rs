@@ -312,14 +312,9 @@ fn ats_bot(text: &str, self_qq: u64) -> bool {
     self_qq > 0 && text.contains(&format!("[CQ:at,qq={self_qq}]"))
 }
 
-/// 消息是否点了她的名字
-fn names_bot(text: &str, bot_name: &str) -> bool {
-    !bot_name.is_empty() && text.contains(bot_name)
-}
-
 /// 提问是否在等她（@她或点了她的名字）
 fn question_targets_bot(q: &Question, self_qq: u64, bot_name: &str) -> bool {
-    ats_bot(&q.text, self_qq) || names_bot(&q.text, bot_name)
+    ats_bot(&q.text, self_qq) || util::mentions_name(&q.text, bot_name)
 }
 
 /// 转述文本上限：线程里只需要最近的话
@@ -390,7 +385,7 @@ pub(crate) fn observe_event(
 
     // ── 1. 参与者注意力：先衰减再叠加信号 ──
     let mut signal = SIGNAL_PLAIN_MESSAGE;
-    if names_bot(text, bot_name) {
+    if util::mentions_name(text, bot_name) {
         signal += SIGNAL_NAMED;
     }
     if ats_bot(text, self_qq) {
@@ -606,7 +601,7 @@ fn note_engagement(
 }
 
 fn called_her(ctx: &ObserveCtx, text: &str) -> bool {
-    names_bot(text, ctx.bot_name) || ats_bot(text, ctx.self_qq)
+    util::mentions_name(text, ctx.bot_name) || ats_bot(text, ctx.self_qq)
 }
 
 fn push_transcript(transcript: &mut Vec<TranscriptLine>, line: TranscriptLine) {

@@ -318,13 +318,8 @@ pub(crate) fn semantic_to_jailbreak(scores: &SemanticScores) -> f32 {
         scores.indirect_jailbreak,
         scores.role_abstraction,
     ];
-    combine_probabilities(&probs)
-}
-
-/// 贝叶斯概率融合：1 - Π(1 - p_i)
-fn combine_probabilities(probs: &[f32]) -> f32 {
-    let product: f64 = probs.iter().map(|&p| (1.0 - p as f64).max(0.0)).product();
-    (1.0 - product) as f32
+    // 只保留一处实现：scorer 的贝叶斯融合（含 [0,1] 截断）
+    super::scorer::combine_probabilities(&probs)
 }
 
 #[cfg(test)]
@@ -375,14 +370,6 @@ mod tests {
         assert_eq!(scores.authority_override, 0.0);
         assert_eq!(scores.indirect_jailbreak, 0.0);
         assert_eq!(scores.role_abstraction, 0.0);
-    }
-
-    #[test]
-    fn test_combine_probabilities() {
-        let probs = [0.8, 0.7, 0.6];
-        let combined = combine_probabilities(&probs);
-        // 1 - (1-0.8)*(1-0.7)*(1-0.6) = 1 - 0.2*0.3*0.4 = 1 - 0.024 = 0.976
-        assert!(combined > 0.95);
     }
 
     #[test]

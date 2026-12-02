@@ -1303,7 +1303,7 @@ fn handle_config_main(method: &Method, body: &[u8]) -> Response<std::io::Cursor<
     }
 }
 
-// ── 日程计划 ──────────────────────────────────────────────────
+// ── 分析 / 审计数据 ──────────────────────────────────────────
 
 pub(crate) fn handle_analytics() -> Response<std::io::Cursor<Vec<u8>>> {
     ok(crate::tracking::summary())
@@ -1584,11 +1584,6 @@ pub(crate) fn handle_memory_ops_log(
     }
 }
 
-/// 深合并两个 JSON 对象
-/// - 对于两个都是 Object 的 key：递归合并
-/// - 对于其他情况：新值覆盖旧值
-///
-/// 这样前端发送部分嵌套字段时，不会丢失未发送的字段
 const SECRET_MASK: &str = "••••••••";
 
 fn redact_config_secrets(value: &mut serde_json::Value) {
@@ -1652,6 +1647,11 @@ fn config_path_value<'a>(
         .try_fold(value, |current, segment| current.get(segment))
 }
 
+/// 深合并两个 JSON 对象
+/// - 对于两个都是 Object 的 key：递归合并
+/// - 对于其他情况：新值覆盖旧值
+///
+/// 这样前端发送部分嵌套字段时，不会丢失未发送的字段
 fn deep_merge(base: &serde_json::Value, patch: &serde_json::Value) -> serde_json::Value {
     match (base, patch) {
         (serde_json::Value::Object(base_map), serde_json::Value::Object(patch_map)) => {

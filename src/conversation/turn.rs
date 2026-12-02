@@ -49,7 +49,7 @@ impl UtteranceDigest {
     /// 这条发言是否在叫她（@ 她本人或点了她的名字）
     fn calls(&self, self_qq: u64, bot_name: &str) -> bool {
         (self_qq > 0 && self.at_targets.contains(&self_qq))
-            || (self.at_targets.is_empty() && names_bot(&self.text, bot_name))
+            || (self.at_targets.is_empty() && mentions_name(&self.text, bot_name))
     }
 }
 
@@ -116,6 +116,8 @@ impl TurnFocus {
     }
 }
 
+use crate::util::mentions_name;
+
 /// 剥掉 CQ 码，只留正文（实现已移到 `util`，检索层也要用）
 pub(crate) use crate::util::strip_cq_codes;
 
@@ -140,11 +142,6 @@ pub(crate) fn at_targets(text: &str) -> Vec<u64> {
     targets
 }
 
-/// 消息里是否点了她的名字
-fn names_bot(text: &str, bot_name: &str) -> bool {
-    !bot_name.is_empty() && text.contains(bot_name)
-}
-
 /// 这条**原始 CQ 文本**是不是在叫她（@ 她本人或点了她的名字）
 ///
 /// 给批次聚合用的"点名即到"：被叫到的人会立刻抬头，
@@ -152,7 +149,7 @@ fn names_bot(text: &str, bot_name: &str) -> bool {
 pub(crate) fn addresses_bot(raw: &str, self_qq: u64, bot_name: &str) -> bool {
     let targets = at_targets(raw);
     (self_qq > 0 && targets.contains(&self_qq))
-        || (targets.is_empty() && names_bot(&strip_cq_codes(raw), bot_name))
+        || (targets.is_empty() && mentions_name(&strip_cq_codes(raw), bot_name))
 }
 
 /// 判定一批消息的焦点

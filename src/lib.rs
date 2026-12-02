@@ -339,25 +339,25 @@ pub extern "C" fn plugin_main() {
     }
     // 旧 blocklist.json / emotion.json 只导入一次：不导入会让先前被拉黑的人
     // 静默恢复发言，也会让所有用户的情绪状态一起归零
-    if let Err(error) = db::migrate_legacy_blocklist() {
+    if let Err(error) = db::legacy::migrate_legacy_blocklist() {
         error!(%error, "db: 旧黑名单迁移失败");
     }
-    if let Err(error) = db::migrate_legacy_emotion() {
+    if let Err(error) = db::legacy::migrate_legacy_emotion() {
         error!(%error, "db: 旧情绪状态迁移失败");
     }
-    if let Err(error) = db::migrate_legacy_working_memory() {
+    if let Err(error) = db::legacy::migrate_legacy_working_memory() {
         error!(%error, "db: 旧工作记忆迁移失败");
     }
-    if let Err(error) = db::migrate_legacy_api_usage() {
+    if let Err(error) = db::legacy::migrate_legacy_api_usage() {
         error!(%error, "db: 旧用量记录迁移失败");
     }
-    if let Err(error) = db::migrate_legacy_cognitive_state() {
+    if let Err(error) = db::legacy::migrate_legacy_cognitive_state() {
         error!(%error, "db: 旧认知状态迁移失败");
     }
-    if let Err(error) = db::migrate_legacy_quota() {
+    if let Err(error) = db::legacy::migrate_legacy_quota() {
         error!(%error, "db: 旧配额记录迁移失败");
     }
-    if let Err(error) = db::migrate_legacy_per_user_files() {
+    if let Err(error) = db::legacy::migrate_legacy_per_user_files() {
         error!(%error, "db: 旧人物/关系档案迁移失败");
     }
 

@@ -33,15 +33,6 @@ fn enforce_zero_tolerance(user_id: u64, action: &crate::anti_injection::Action, 
     warn!(user_id, ?action, "高风险消息已拦截，未自动加入永久黑名单");
 }
 
-/// 这条消息是不是在点名找她
-///
-/// 被点名的那条不等聚合窗口：人被叫到会立刻抬头，
-/// 不会把整段闲聊听完再说。
-fn addresses_bot(msg: &str) -> bool {
-    let cfg = config::get();
-    turn::addresses_bot(msg, cfg.self_qq, &cfg.bot_name)
-}
-
 pub(crate) fn handle_group_msg(
     group_id: u64,
     user_id: u64,
@@ -248,7 +239,9 @@ pub(crate) fn handle_group_msg(
     }
 
     // ── 所有消息加入批次，由 AI 决策是否回复 ──
-    let urgent = addresses_bot(trimmed);
+    // 点名即到：被叫到的那条不等聚合窗口，人会立刻抬头
+    let cfg = config::get();
+    let urgent = turn::addresses_bot(trimmed, cfg.self_qq, &cfg.bot_name);
     batches(|b| b.append(group_id, user_id, trimmed, entry_id, urgent));
 }
 
