@@ -1,4 +1,5 @@
 mod backup;
+mod config_api;
 mod handlers;
 mod ui;
 
@@ -188,7 +189,7 @@ fn route(request: &mut Request) -> Response<std::io::Cursor<Vec<u8>>> {
         Some(&"anti-injection") => handlers::handle_anti_injection(&method, &api_segs[1..]),
         Some(&"conversations") => handlers::handle_conversations(&method, &api_segs[1..]),
         Some(&"prompts") => handlers::handle_prompts(&method, &api_segs[1..], &body),
-        Some(&"config") => handlers::handle_config(&method, &api_segs[1..], &body),
+        Some(&"config") => config_api::handle_config(&method, &api_segs[1..], &body),
         Some(&"quota") => handlers::handle_quota(&method, &api_segs[1..]),
         Some(&"sticker") => match api_segs.get(1).copied() {
             Some(hash) if method == Method::Post => handlers::handle_sticker_toggle(hash),
@@ -208,7 +209,7 @@ fn route(request: &mut Request) -> Response<std::io::Cursor<Vec<u8>>> {
 // ── 启动服务器 ──────────────────────────────────────────────────
 
 pub(crate) fn start_server() {
-    handlers::initialize_config_baseline();
+    config_api::initialize_config_baseline();
     let cfg = &config::get().admin;
     let base_port = cfg.port;
     let mut port = base_port;

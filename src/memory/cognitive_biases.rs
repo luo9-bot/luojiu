@@ -81,8 +81,11 @@ pub(crate) fn save_biases(biases: &CognitiveBiases) {
     }
 }
 
-/// 情绪到效价的映射（用于情绪一致性偏差）
-fn emotion_valence(emotion_type: &crate::emotion::EmotionType) -> f32 {
+/// 情绪到效价的映射（用于情绪一致性偏差）。
+///
+/// 这是 0.8/-0.7 的**连续刻度**，与 `mind::recall::emotion_valence` 的
+/// `Option<±1.0>` 极性符号不是同一判据，不要互换。
+fn emotion_polarity_score(emotion_type: &crate::emotion::EmotionType) -> f32 {
     match emotion_type {
         crate::emotion::EmotionType::Happy => 0.8,
         crate::emotion::EmotionType::Excited => 0.7,
@@ -154,7 +157,7 @@ pub(crate) fn apply_cognitive_biases(
         );
     }
 
-    let emotion_val = emotion_valence(current_emotion);
+    let emotion_val = emotion_polarity_score(current_emotion);
 
     let mut adjusted: Vec<RetrievalResult> = results
         .into_iter()

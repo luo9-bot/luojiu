@@ -239,7 +239,7 @@ admin_qq: 123456789
 # ── 核心
 model: "deepseek-chat"        # 对话模型
 api_key: "sk-xxx"
-base_url: "https://api.deepseek.com/v1"
+base_url: "https://api.deepseek.com"
 
 # ── 人格
 prompts: "default.txt"        # 人设提示词文件名
@@ -248,37 +248,39 @@ darling_qq: 0                 # "认定的人"，有特殊情感反应
 
 # ── 对话
 conversation:
-  batch_timeout_ms: 2000      # 消息合并窗口
-  reply_cooldown_secs: 15     # 回复冷却
+  batch_timeout_ms: 3500      # 一段话安静这么久就整批交出去
+  batch_max_wait_ms: 15000    # 还在刷屏时最老一条的硬上限
   max_history: 10             # 对话历史轮数
+  silence_cooldown_secs: 90   # 她刚决定不说话后的重评间隔
+  filter_shell_level: standard # off / standard / strict
 
 # ── 回复
 style:
-  reply_style: ""             # 默认回复风格
-  multiple_reply_styles: []   # 备选风格
-  style_random_probability: 0.3
-  max_reply_chars: 30
+  max_reply_chars: 30         # 单条回复最大字数
+  omit_subject: true          # 省略主语
+  punctuation_style: "casual" # casual / formal
 
 # ── 记忆
 memory:
-  normal_expire_days: 30
+  auto_summarize_threshold: 10       # 超过这么多轮就自动摘要
   working_memory_expire_hours: 6
+  forgetting_half_life_days: 14      # 检索即强化的遗忘半衰期
 
-# ── 主动消息
+# ── 主动性
 proactive:
-  enabled: true
   quiet_start: 23             # 免打扰开始
   quiet_end: 7                # 免打扰结束
-  interval: 7200              # 最小间隔 (秒)
+  check_interval: 60          # 周期检查间隔 (秒)
 
-# ── 自我反思
-self_reflection:
-  interval: 1800              # 反思间隔 (秒)
-  post_conversation_delay_secs: 120
+# ── 人性化
+humanity:
+  speak_gate: 0.18            # 开口门限，越低越爱插话
+  wish_enabled: true          # 愿望系统
+  foraging_enabled: true      # 信息觅食
 
-# ── 识图（复用主 DeepSeek API）
+# ── 识图（use_main_api=true 时复用上面的主 API）
 vision:
-  use_main_api: true
+  use_main_api: false         # 默认关闭；开启后使用顶层 base_url/api_key
   api_format: "auto"
   model: "deepseek-flash"
   detail: "auto"
@@ -286,19 +288,24 @@ vision:
 
 # ── Embedding
 embedding:
-  api_key: ""
+  api_key: ""                 # 留空 = 只用 BM25 关键词检索
   model: "doubao-embedding-vision-251215"
+
+# ── 联网搜索（只有她决定要搜才搜）
+search:
+  enabled: false
+  api_url: ""
 
 # ── 管理后台
 admin:
   token: ""                   # 不为空则启动后台
   port: 17000
 
-# ── 访问控制
-whitelist: []                 # 私聊白名单
-blacklist: []                 # 黑名单
-auto_start_users: []          # 自动开启私聊
-auto_start_groups: []         # 自动开启群聊
+# ── 访问控制（启动期导入项）
+# whitelist: [123456789]      # 私聊白名单
+# blacklist: [111111111]      # 默认黑名单
+# auto_start_users: [123456789]
+# auto_start_groups: [123456789]
 ```
 
 ## 视觉功能与本地联调

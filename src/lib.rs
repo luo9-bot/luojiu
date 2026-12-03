@@ -58,9 +58,6 @@ pub(crate) mod working_memory;
 // ── 测试模式下的 stub ────────────────────────────────────────
 #[cfg(not(feature = "plugin"))]
 mod cron {
-    pub fn handle_cron_in_reply(reply: &str, _group_id: u64) -> String {
-        reply.to_string()
-    }
     pub fn handle_task_event(_json: &str) {}
 }
 #[cfg(not(feature = "plugin"))]

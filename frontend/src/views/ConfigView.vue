@@ -50,7 +50,7 @@
                   <span class="toggle-dot" :class="{ on: getVal(f) }"></span>
                   <span>{{ getVal(f) ? '是' : '否' }}</span>
                 </template>
-                <template v-else-if="f.type === 'array' || f.type === 'readonly-array'">
+                <template v-else-if="f.type === 'array'">
                   <span class="array-chips">
                     <span v-for="(item, i) in (getVal(f) || [])" :key="i" class="chip-sm">{{ item }}</span>
                     <span v-if="!(getVal(f) || []).length" class="text-muted">空</span>
@@ -95,7 +95,6 @@
             </select>
             <input v-else-if="f.type === 'array'"
                    v-model="editForm[f.key]" class="glass-input" placeholder="逗号分隔多个值" />
-            <div v-else-if="f.type === 'readonly-array'" class="readonly-hint">该字段是启动期导入项；运行时请使用专用黑名单管理页面。</div>
           </div>
         </div>
         <div class="modal-actions">
@@ -108,7 +107,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { api, setToken } from '../api.js'
 
 const config = ref(null)
@@ -331,7 +330,6 @@ function openEdit() {
     delete editForm[key]
   }
   for (const f of currentSection.value.fields) {
-    if (f.type === 'readonly-array') continue
     const v = getVal(f)
     if (v != null) {
       editForm[f.key] = f.type === 'array' ? (Array.isArray(v) ? v.join(', ') : String(v))
@@ -354,7 +352,6 @@ async function load() {
 async function saveConfig() {
   const patch = {}
   for (const f of currentSection.value.fields) {
-    if (f.type === 'readonly-array') continue
     if (editForm[f.key] === undefined) continue
     if (f.type === 'number' && editForm[f.key] === '') continue
     const parts = f.key.split('.')
@@ -412,7 +409,6 @@ onMounted(() => { load(); window.addEventListener('refresh-all', load) })
 .config-layout { display: flex; gap: 20px; align-items: flex-start; }
 .apply-notice { padding: 11px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-2); background: var(--surface); font-size: 12px; line-height: 1.6; }
 .json-input { min-height: 130px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: pre; }
-.readonly-hint { color: var(--text-2); font-size: 12px; line-height: 1.6; padding: 8px 0; }
 .nav-section { margin-bottom: 2px; }
 .nav-item { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: var(--radius-xs); font-size: 12px; font-weight: 500; cursor: pointer; transition: var(--transition); color: var(--text-2); }
 .nav-item:hover { background: var(--surface-hover); color: var(--text); }
