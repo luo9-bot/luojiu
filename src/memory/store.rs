@@ -46,12 +46,6 @@ fn group_user_path(group_id: u64, user_id: u64) -> PathBuf {
 
 // ── 文件 I/O ────────────────────────────────────────────────────
 
-fn ensure_dir(path: &Path) {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).ok();
-    }
-}
-
 fn load_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
     match fs::read_to_string(path) {
         Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
@@ -60,7 +54,6 @@ fn load_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
 }
 
 fn save_json<T: serde::Serialize>(path: &PathBuf, data: &T) {
-    ensure_dir(path);
     if let Ok(json) = serde_json::to_string_pretty(data)
         && let Err(error) = crate::util::atomic_write(path, json.as_bytes())
     {
@@ -82,7 +75,6 @@ pub(crate) fn load_user_memory(user_id: u64) -> MemoryFile {
 
 pub(crate) fn save_user_memory(user_id: u64, mem: &MemoryFile) {
     let path = user_path(user_id);
-    ensure_dir(&path);
     save_json(&path, mem);
 }
 
@@ -92,15 +84,14 @@ pub(crate) fn load_group_user_memory(group_id: u64, user_id: u64) -> MemoryFile 
 
 pub(crate) fn save_group_user_memory(group_id: u64, user_id: u64, mem: &MemoryFile) {
     let path = group_user_path(group_id, user_id);
-    ensure_dir(&path);
     save_json(&path, mem);
 }
 
 /// 初始化：创建存储目录
 pub(crate) fn init() {
     let new_dir = memory_dir();
-    ensure_dir(&new_dir.join("users"));
-    ensure_dir(&new_dir.join("groups"));
+    fs::create_dir_all(new_dir.join("users")).ok();
+    fs::create_dir_all(new_dir.join("groups")).ok();
 }
 
 /// 有记忆的用户数量

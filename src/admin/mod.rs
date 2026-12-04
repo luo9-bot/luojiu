@@ -1,5 +1,6 @@
 mod backup;
 mod config_api;
+mod emotion_api;
 mod handlers;
 mod ui;
 
@@ -172,7 +173,7 @@ fn route(request: &mut Request) -> Response<std::io::Cursor<Vec<u8>>> {
         Some(&"mind") => handlers::handle_mind(&method, &api_segs[1..]),
         Some(&"working-memory") => handlers::handle_working_memory(&method, &api_segs[1..], &body),
         Some(&"backups") => handlers::handle_backups(&method, &api_segs[1..], &body),
-        Some(&"emotion") => handlers::handle_emotion(&method, &api_segs[1..]),
+        Some(&"emotion") => emotion_api::handle_emotion(&method, &api_segs[1..]),
         Some(&"blocklist") => handlers::handle_blocklist(&method, &api_segs[1..], &body),
         Some(&"archive") => {
             if method == Method::Get {

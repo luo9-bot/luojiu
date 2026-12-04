@@ -22,7 +22,7 @@ Rust 编写的 QQ 聊天机器人插件，具备 AI 对话、记忆系统、向�
 
 消息处理主循环是 1ms tick 的非阻塞循环。以下操作必须在后台线程执行：
 - embedding 调用（`search_memories` 跳过缺失 embedding，`queue_embedding` 达阈值后台刷新）
-- 定时任务（proactive / memory_review / self_reflection 的 AI 调用）
+- 定时任务（proactive / memory_review / 回神与睡前整理 的 AI 调用）
 - timing_gate 超时链（`no_error_agent()` 默认 60s 超时，重试 3 次 = 单次最长 3 分钟）
 
 ### 内存数据持久化
