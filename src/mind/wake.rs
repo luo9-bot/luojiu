@@ -259,7 +259,7 @@ static LAST_CLEANUP_DAY: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug)]
 pub(crate) enum WakeProduct {
     Idle(WakeTurn),
-    Digest(crate::voice::DigestOutcome),
+    Digest(crate::voice::digest::DigestOutcome),
 }
 
 /// 心跳：兑现到期的想起。
@@ -291,9 +291,9 @@ pub(crate) fn tick() -> Vec<(WakePlan, WakeProduct)> {
                 let today_events = super::stream::recent(24 * 3600, 5).len();
                 if today_events < 3 {
                     debug!("wake: 今天经历太少，跳过睡前整理");
-                    WakeProduct::Digest(crate::voice::DigestOutcome::default())
+                    WakeProduct::Digest(crate::voice::digest::DigestOutcome::default())
                 } else {
-                    WakeProduct::Digest(crate::voice::digest_think(&build_digest_input()))
+                    WakeProduct::Digest(crate::voice::digest::digest_think(&build_digest_input()))
                 }
             }
             WakeKind::Idle => {

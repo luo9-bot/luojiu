@@ -4,6 +4,7 @@
 //! 使用视觉模型（VLM）进行表情包选择和描述生成。
 
 mod manager;
+mod vlm;
 pub(crate) mod store;
 
 use luo9_sdk::Msg;
