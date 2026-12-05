@@ -1161,7 +1161,38 @@ fn mind_now() -> serde_json::Value {
     })
 }
 
-pub(crate) fn handle_mind(method: &Method, segs: &[&str]) -> Response<std::io::Cursor<Vec<u8>>> {
+/// 人工纠正她对某个人的称呼（WebUI「人物档案」）
+///
+/// 只接受 display_name / address：前者决定她认不认得，后者决定她怎么叫。
+/// 字段缺失表示"这次不改"，两个都没给才是错误——避免一次空请求把名字抹掉。
+fn update_person_identity(rest: &[&str], body: &[u8]) -> Response<std::io::Cursor<Vec<u8>>> {
+    let Some(raw_uid) = rest.first() else {
+        return err(400, "user id required");
+    };
+    let Ok(uid) = raw_uid.parse::<u64>() else {
+        return err(400, "invalid user id");
+    };
+    if uid == 0 {
+        return err(400, "invalid user id");
+    }
+    let value: serde_json::Value = match parse_json(body) {
+        Ok(value) => value,
+        Err(error) => return err(400, &error),
+    };
+    let display_name = value.get("display_name").and_then(|v| v.as_str());
+    let address = value.get("address").and_then(|v| v.as_str());
+    if display_name.is_none() && address.is_none() {
+        return err(400, "display_name or address required");
+    }
+    let file = crate::mind::persons::update_identity(uid, display_name, address);
+    ok(serde_json::json!({"user_id": uid, "file": file}))
+}
+
+pub(crate) fn handle_mind(
+    method: &Method,
+    segs: &[&str],
+    body: &[u8],
+) -> Response<std::io::Cursor<Vec<u8>>> {
     let section = segs.first().copied().unwrap_or("");
     let rest = &segs[1.min(segs.len())..];
     match (method, section) {
@@ -1191,10 +1222,18 @@ pub(crate) fn handle_mind(method: &Method, segs: &[&str]) -> Response<std::io::C
         (Method::Get, "persons") => {
             let persons: Vec<serde_json::Value> = crate::mind::persons::all()
                 .into_iter()
-                .map(|(uid, file)| serde_json::json!({"user_id": uid, "file": file}))
+                .map(|(uid, file)| {
+                    serde_json::json!({
+                        "user_id": uid,
+                        "file": file,
+                        // 平台侧身份：运营用它核对"她认得的这个名字在平台上是谁"
+                        "platform": crate::person_info::load_profile(uid),
+                    })
+                })
                 .collect();
             ok(serde_json::json!({"persons": persons}))
         }
+        (Method::Put, "persons") => update_person_identity(rest, body),
         (Method::Get, "security") => {
             ok(serde_json::json!({"events": crate::mind::security::tail(300)}))
         }

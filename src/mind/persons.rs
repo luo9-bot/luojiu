@@ -233,9 +233,63 @@ pub(crate) fn all() -> Vec<(u64, PersonFile)> {
         .collect()
 }
 
+// ── 人工纠正（WebUI 人物档案）───────────────────────────────────
+
+/// 称呼字段的字数上限：身份标签必须短，长名字会把提示词一行撑坏
+const NAME_FIELD_MAX_CHARS: usize = 24;
+
+/// 规整一个称呼字段：压缩连续空白并截到上限。
+///
+/// 空串是合法值——表示"这一项不给她定名字"，回落到平台展示名，
+/// 不是错误，也不是"删除这个人"。
+pub(crate) fn normalize_name_field(raw: &str) -> String {
+    raw.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(NAME_FIELD_MAX_CHARS)
+        .collect()
+}
+
+/// 人工纠正她认得的名字与称呼（WebUI「心灵 → 人物档案」）。
+///
+/// 只覆盖 identity 两个字段：`display_name`（她认得的那个人）与
+/// `address`（她怎么叫TA）。印象、感觉、相处模式是她的主观认知，
+/// 仍只由她自己（睡前整理）修订——运营改的是"这是谁"，不是"她怎么想"。
+///
+/// `None` 表示这次不动该字段；返回写入后的档案供 API 直接回显。
+pub(crate) fn update_identity(
+    uid: u64,
+    display_name: Option<&str>,
+    address: Option<&str>,
+) -> PersonFile {
+    let mut file = get(uid);
+    if let Some(name) = display_name {
+        file.display_name = normalize_name_field(name);
+    }
+    if let Some(addr) = address {
+        file.address = normalize_name_field(addr);
+    }
+    file.updated_at = crate::util::now_secs();
+    save(uid, &file);
+    file
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn name_field_collapses_whitespace_and_caps() {
+        assert_eq!(normalize_name_field("  土豆 \n 豆 "), "土豆 豆");
+        assert_eq!(normalize_name_field("   "), "");
+        assert_eq!(
+            normalize_name_field(&"名".repeat(NAME_FIELD_MAX_CHARS + 6))
+                .chars()
+                .count(),
+            NAME_FIELD_MAX_CHARS
+        );
+    }
 
     #[test]
     fn summary_includes_all_parts() {
