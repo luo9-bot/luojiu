@@ -29,6 +29,40 @@ impl TaskStatus {
             Self::Pending | Self::InProgress | Self::WaitingForPerson | Self::Snoozed
         )
     }
+
+    /// 面向提示词与管理台的短标签
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "待处理",
+            Self::InProgress => "进行中",
+            Self::WaitingForPerson => "等对方回应",
+            Self::Completed => "已完成",
+            Self::Snoozed => "暂缓",
+            Self::Abandoned => "已放下",
+        }
+    }
+
+    /// 稳定标识：前端筛选与管理台 JSON 共用，不用中文标签当键
+    pub(crate) fn slug(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::InProgress => "in_progress",
+            Self::WaitingForPerson => "waiting_for_person",
+            Self::Completed => "completed",
+            Self::Snoozed => "snoozed",
+            Self::Abandoned => "abandoned",
+        }
+    }
+
+    /// 全部状态，按"还在推进 → 已了结"排序（管理台计数用）
+    const ALL: [TaskStatus; 6] = [
+        TaskStatus::Pending,
+        TaskStatus::InProgress,
+        TaskStatus::WaitingForPerson,
+        TaskStatus::Snoozed,
+        TaskStatus::Completed,
+        TaskStatus::Abandoned,
+    ];
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -299,6 +333,105 @@ fn retain_finished(store: &mut TaskStore) {
     }
 }
 
+// ── 读取侧：承诺回到她眼前 ──────────────────────────────────────
+//
+// 到这里为止，个人任务只有写入与到期复核：提取出来的承诺落进
+// `personal_tasks.json`，然后**再也没有人读它**。她答应过"明天提醒你"，
+// 但下一次对话的提示词里没有这件事，于是承诺永远不会被提起。
+// 这一节补的就是读取侧：提示词块（她自己的记忆）与管理台台账。
+
+/// 提示词里最多列几条：承诺不是清单，全列出来会变成待办播报
+const CONTEXT_LIMIT: usize = 3;
+
+/// 与在场者相关：答应过这个人，或答应在这个群里
+fn related(task: &PersonalTask, user_id: u64, group_id: u64) -> bool {
+    (user_id > 0 && task.associated_user == user_id)
+        || (group_id > 0 && task.associated_group == group_id)
+}
+
+/// 相关且还没了结的事项。
+///
+/// 排序是"该不该先提"：对眼前这个人的承诺在前，其次按待跟进时间。
+/// 已了结的不进提示词——再列一遍等于让她重新决定一遍已经决定过的事。
+fn relevant<'a>(tasks: &'a [PersonalTask], user_id: u64, group_id: u64) -> Vec<&'a PersonalTask> {
+    let mut picked: Vec<&PersonalTask> = tasks
+        .iter()
+        .filter(|task| task.status.is_active() && related(task, user_id, group_id))
+        .collect();
+    picked.sort_by_key(|task| (task.associated_user != user_id, task.review_at));
+    picked
+}
+
+/// 一条承诺在提示词里的样子：她的记忆，不是系统指令
+fn task_line(task: &PersonalTask, now: u64) -> String {
+    let mut notes: Vec<String> = Vec::new();
+    if task.associated_user > 0 {
+        notes.push(format!("对 QQ:{}", task.associated_user));
+    }
+    notes.push(task.status.label().to_string());
+    if task.status == TaskStatus::WaitingForPerson && task.review_at <= now {
+        notes.push("该问一句了".to_string());
+    }
+    format!("- {}（{}）", task.title, notes.join(" · "))
+}
+
+/// 渲染"你答应过的事"块；没有相关事项就不注入空块
+fn render_block(picked: &[&PersonalTask], now: u64) -> Option<String> {
+    if picked.is_empty() {
+        return None;
+    }
+    let mut lines = vec!["你答应过的事：".to_string()];
+    lines.extend(
+        picked
+            .iter()
+            .take(CONTEXT_LIMIT)
+            .map(|task| task_line(task, now)),
+    );
+    lines.push("（提不提、怎么提，你自己决定）".to_string());
+    Some(lines.join("\n"))
+}
+
+/// 语音管线用：她在这段对话里答应过、还没了结的事
+pub(crate) fn context_block(user_id: u64, group_id: u64) -> Option<String> {
+    let store = load();
+    let now = crate::util::now_secs();
+    render_block(&relevant(&store.tasks, user_id, group_id), now)
+}
+
+/// 管理台台账：全部事项（未了结的在前）与按状态计数
+pub(crate) fn snapshot() -> serde_json::Value {
+    let store = load();
+    snapshot_of(&store.tasks, crate::util::now_secs())
+}
+
+fn snapshot_of(tasks: &[PersonalTask], now: u64) -> serde_json::Value {
+    let mut ordered: Vec<&PersonalTask> = tasks.iter().collect();
+    ordered.sort_by_key(|task| (!task.status.is_active(), task.review_at));
+    let items: Vec<serde_json::Value> = ordered
+        .iter()
+        .map(|task| {
+            serde_json::json!({
+                "id": task.id,
+                "title": task.title,
+                "status": task.status.slug(),
+                "status_label": task.status.label(),
+                "user": task.associated_user,
+                "group": task.associated_group,
+                "review_at": task.review_at,
+                "overdue": task.status == TaskStatus::WaitingForPerson && task.review_at <= now,
+                "follow_up_count": task.follow_up_count,
+                "progress": task.progress,
+            })
+        })
+        .collect();
+    let mut counts = serde_json::Map::new();
+    for status in TaskStatus::ALL {
+        let count = tasks.iter().filter(|task| task.status == status).count();
+        counts.insert(status.slug().to_string(), serde_json::json!(count));
+    }
+    serde_json::json!({ "tasks": items, "counts": counts, "now": now })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,5 +440,96 @@ mod tests {
     fn matching_titles_are_merged() {
         assert!(titles_similar("明天约小王见面", "约小王见面"));
         assert!(!titles_similar("去吃饭", "整理书架"));
+    }
+
+    fn task(
+        id: u64,
+        title: &str,
+        status: TaskStatus,
+        user: u64,
+        group: u64,
+        review_at: u64,
+    ) -> PersonalTask {
+        PersonalTask {
+            id,
+            title: title.to_string(),
+            status,
+            associated_user: user,
+            associated_group: group,
+            review_at,
+            follow_up_count: 0,
+            progress: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn related_matches_person_or_group_only() {
+        let item = task(1, "提醒带伞", TaskStatus::InProgress, 7, 9, 0);
+        // 私聊里认人：这个人的承诺
+        assert!(related(&item, 7, 0));
+        // 群里认群：答应在这个群的事
+        assert!(related(&item, 0, 9));
+        assert!(!related(&item, 8, 0));
+        assert!(!related(&item, 0, 8));
+    }
+
+    #[test]
+    fn finished_work_is_never_offered_again() {
+        let done = task(1, "查资料", TaskStatus::Completed, 7, 0, 0);
+        let alive = task(2, "提醒带伞", TaskStatus::InProgress, 7, 0, 0);
+        let tasks = vec![done, alive];
+        let picked = relevant(&tasks, 7, 0);
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].title, "提醒带伞");
+    }
+
+    #[test]
+    fn block_lists_at_most_three_and_marks_overdue() {
+        let now = 1_000_000;
+        let waiting = task(
+            1,
+            "等对方回话",
+            TaskStatus::WaitingForPerson,
+            7,
+            0,
+            now - 10,
+        );
+        let repeated = [&waiting, &waiting, &waiting, &waiting, &waiting];
+        let block = render_block(&repeated, now).expect("block");
+        let lines: Vec<&str> = block.lines().collect();
+        // 标题行 + 最多 3 条 + 结尾提示
+        assert_eq!(lines.len(), 5);
+        assert!(lines[1].contains("该问一句了"));
+        assert!(lines[1].contains("对 QQ:7"));
+    }
+
+    #[test]
+    fn no_related_work_means_no_block() {
+        let tasks: Vec<&PersonalTask> = Vec::new();
+        assert!(render_block(&tasks, 0).is_none());
+    }
+
+    #[test]
+    fn snapshot_counts_every_status_and_flags_overdue() {
+        let now = 1_000_000;
+        let tasks = vec![
+            task(
+                1,
+                "等对方回话",
+                TaskStatus::WaitingForPerson,
+                7,
+                0,
+                now - 10,
+            ),
+            task(2, "已办完", TaskStatus::Completed, 7, 0, 0),
+            task(3, "接下来要做", TaskStatus::Pending, 0, 0, now + 10),
+        ];
+        let value = snapshot_of(&tasks, now);
+        assert_eq!(value["counts"]["waiting_for_person"], 1);
+        assert_eq!(value["counts"]["completed"], 1);
+        assert_eq!(value["counts"]["pending"], 1);
+        assert_eq!(value["tasks"][0]["overdue"], true);
+        // 未了结的排在前面
+        assert_eq!(value["tasks"][2]["status"], "completed");
     }
 }

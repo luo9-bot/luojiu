@@ -167,7 +167,7 @@ admin_qq: 123456789
 | `sticker/` | 表情包系统（VLM 网格选择、自动收集、内容过滤） |
 | `vision/` | DeepSeek 原生识图及兼容视觉 API |
 | `activity/` | 活动状态（训练/吃饭/睡觉等） |
-| `personal_tasks/` | 个人任务：把计划与社交承诺转成可推进的执行状态 |
+| `personal_tasks/` | 个人任务：提取社交承诺、到期复核，并把与在场者相关的承诺回灌进对话提示词 |
 | `conversation_end/` | 对话结束检测 |
 | `schedule/` | 日/周/月计划自动生成与推送 |
 | `cron/` | 解析她回复里的定时任务请求并注册（需 `plugin` feature） |

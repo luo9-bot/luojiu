@@ -377,6 +377,12 @@ pub(crate) fn speak_group(
         user_content.push_str("\n\n");
         user_content.push_str(&block);
     }
+    // 她答应过的事：写进 personal_tasks.json 的承诺必须回到眼前，
+    // 否则"我明天提醒你"只落在文件里，下一次对话她根本不记得。
+    if let Some(block) = crate::personal_tasks::context_block(primary, group_id) {
+        user_content.push_str("\n\n");
+        user_content.push_str(&block);
+    }
 
     debug!(group_id, users = ?involved, force_reply, "voice: group thinking");
 
@@ -464,6 +470,11 @@ pub(crate) fn speak_private(
                 .collect::<Vec<_>>()
                 .join("\n"),
         );
+    }
+    // 她答应过对面这个人的事：私聊里一对一，不掺其他人的承诺
+    if let Some(block) = crate::personal_tasks::context_block(user_id, 0) {
+        user_content.push_str("\n\n");
+        user_content.push_str(&block);
     }
     // 风格神经元：私聊场景的手感先验（有训练产物时才出现）
     if let Some(block) = style_block(0, message, user_id) {

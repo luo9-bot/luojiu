@@ -105,6 +105,7 @@ import HumanityView from './views/HumanityView.vue'
 import RelationshipsView from './views/RelationshipsView.vue'
 import GrowthLabView from './views/GrowthLabView.vue'
 import LogsView from './views/LogsView.vue'
+import CommitmentsView from './views/CommitmentsView.vue'
 
 const I = {
   core: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.5"/><circle cx="10" cy="10" r="3" stroke="currentColor" stroke-width="1.5"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
@@ -131,6 +132,7 @@ const I = {
   security: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><path d="M3 3h14l-5.5 6.5V16l-3 1.5v-8L3 3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
   social: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><circle cx="6" cy="6" r="2.5" stroke="currentColor" stroke-width="1.5"/><circle cx="14.5" cy="8" r="2" stroke="currentColor" stroke-width="1.5"/><circle cx="9" cy="14" r="2" stroke="currentColor" stroke-width="1.5"/><path d="M7.5 7.5L13 9M7.8 12.5L10.5 9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity="0.6"/></svg>',
   logs: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><rect x="3" y="3" width="14" height="14" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M6 7h8M6 10h8M6 13h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+  commitment: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><rect x="4" y="3" width="12" height="14" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M7 7.5l2 2 4-4M7 13h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 }
 
 const loggedIn = ref(false)
@@ -149,6 +151,7 @@ const tabs = [
   { id: 'stream', name: '意识流', group: '心灵', icon: I.stream, desc: '她的人生时间线', comp: StreamView },
   { id: 'social', name: '群里的势', group: '心灵', icon: I.social, desc: '她的社会感知：话题线、注意力、关系与等待', comp: SocialView },
   { id: 'mind-memory', name: '日记与人物', group: '心灵', icon: I.diary, desc: '她的日记与人物档案', comp: MindMemoryView },
+  { id: 'commitments', name: '承诺', group: '心灵', icon: I.commitment, desc: '她答应过的事', comp: CommitmentsView },
   { id: 'security', name: '滤壳与安全', group: '心灵', icon: I.security, desc: '滤壳审计记录', comp: SecurityView },
   { id: 'dashboard', name: '仪表盘', group: '概览', icon: I.dashboard, desc: '系统总览与关键指标', comp: DashboardView },
   { id: 'analytics', name: 'Token 分析', group: '概览', icon: I.analytics, desc: 'API 用量与 Prompt 统计', comp: AnalyticsView },

@@ -218,6 +218,7 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 | Token 追踪 | `tracking.rs` | API 调用记录、Token 用量统计 |
 | 回复效果追踪 | `reply_effect/` | ASI 评分、LLM Judge、观察窗口 |
 | 活动生命周期 | `activity/` | 日常生活模拟（训练/吃饭/睡觉/工作/外出/洗澡） |
+| 个人任务 | `personal_tasks/` | 从对话提取承诺、到期复核；相关承诺随对话回灌提示词，WebUI「心灵 → 承诺」可查看 |
 | 人物档案 | `person_info/` | 用户关系、记忆点、群昵称 |
 | 视觉处理 | `vision/` | 图片 CQ 码解析、图片 URL 提取 |
 | Emoji 处理 | `emoji/` | Unicode emoji 过滤、纯 emoji 检测 |
