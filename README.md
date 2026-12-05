@@ -175,7 +175,7 @@ admin_qq: 123456789
 | `archive/` | 工作记忆与长期记忆归档 |
 | `quota/` | 分时段回复配额 + 兴趣分 |
 | `anti_injection/` | 防注入（多子模块、贝叶斯评分 + Shadow Sandbox） |
-| `admin/` | REST API 管理后台 + 前端 UI |
+| `admin/` | REST API 管理后台 + 前端 UI（`log_api` 提供运行日志读取） |
 | `extension/` | 扩展注册表与隔离进程运行时（Bus 协议） |
 | `prompt/` | Prompt 模板管理、历史版本与热重载 |
 | `runtime/` | 回复去重（`reply_dedup`） |
@@ -188,6 +188,18 @@ admin_qq: 123456789
 
 > 旧的 `planner/`、`replyer/`、`timing_gate/`、`personality/`、`self_memory/`、
 > `mental_state/` 已退役，由 `voice/` + `mind/` 取代（见 `SYSTEM_OVERVIEW.md` §5.3）。
+
+### 运行日志与问题定位
+
+日志按天写入 `data/plugin_ai_chat/logs/ai_chat.log.YYYY-MM-DD`，每行是
+`[时间] 级别 模块: 内容`。WebUI「系统 → 运行日志」直接读这些文件（只读末尾 512 KB，
+最多列最近 14 个文件）：
+
+- 按文件、级别、关键词（消息 + 模块路径）筛选，ERROR/WARN 着色；
+- 顶部「问题来源」把 WARN/ERROR 按模块聚合计数，点一下即筛到该模块；
+- 页面显示当前 `log.level`；`log.enabled: false` 时提示"不再写新日志"但仍可回看历史文件。
+
+排障不再需要登录服务器 `tail -f`：一条报错在页面上能同时看到时间、级别、模块和原文。
 
 ## 数据存储
 

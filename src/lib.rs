@@ -257,9 +257,9 @@ pub extern "C" fn plugin_main() {
     use tracing_appender::rolling;
     use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
-    // 与 config 用同一份数据目录推导：这里早于 config::init()，
-    // 不能走 data_dir()（DATA_DIR 还没设置），但也不能各写一遍路径
-    let log_dir = crate::config::default_data_path().join("logs");
+    // 日志目录与数据目录同源推导：这里早于 config::init()，不能走 data_dir()，
+    // 规则只在 config::logs_dir 里写一次
+    let log_dir = crate::config::logs_dir();
     std::fs::create_dir_all(&log_dir).ok();
     let file_appender = rolling::daily(&log_dir, "ai_chat.log");
     let (file_writer, _guard) = tracing_appender::non_blocking(file_appender);
@@ -284,14 +284,14 @@ pub extern "C" fn plugin_main() {
         "[year]-[month]-[day] [hour]:[minute]:[second]"
     ));
 
+    // target 必须保留：没有它一行 "memory: 写入失败" 看不出是哪个模块报的，
+    // WebUI 的「问题来源」也只能凭空猜。文件与控制台用同一套格式。
     let file_layer = fmt::layer()
         .with_writer(file_writer)
         .with_ansi(false)
-        .with_target(false)
         .with_timer(timer.clone());
 
     let stdout_layer = fmt::layer()
-        .with_target(false)
         .with_ansi(false)
         .with_timer(timer);
 
@@ -306,7 +306,12 @@ pub extern "C" fn plugin_main() {
     let _extension_shutdown = extension::ShutdownGuard;
     // Growth Lab Phase A is initialized before live message processing; it only records telemetry.
     mind::growth_lab::init();
-    debug!(model = %config::get().model, "plugin loaded");
+    info!(
+        version = env!("CARGO_PKG_VERSION"),
+        model = %config::get().model,
+        level = effective_level,
+        "plugin: 启动完成（本次运行的日志起点）"
+    );
 
     // 初始化 PromptManager（加载所有 .prompt 模板文件）
     prompt::PromptManager::init(config::data_dir());

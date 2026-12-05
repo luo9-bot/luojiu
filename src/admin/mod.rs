@@ -2,6 +2,7 @@ mod backup;
 mod config_api;
 mod emotion_api;
 mod handlers;
+mod log_api;
 mod ui;
 
 use tiny_http::{Header, Method, Request, Response, Server};
@@ -201,6 +202,7 @@ fn route(request: &mut Request) -> Response<std::io::Cursor<Vec<u8>>> {
         Some(&"humanity") => handlers::handle_humanity(),
         Some(&"memory-ops-log") => handlers::handle_memory_ops_log(&method, &api_segs[1..]),
         Some(&"relationships") => handlers::handle_relationships(&method, &api_segs[1..]),
+        Some(&"logs") => log_api::handle_logs(&method, &url),
         Some(&"version") => ok(serde_json::json!({"version": env!("CARGO_PKG_VERSION")})),
         Some(&"extensions") => handlers::handle_extensions(&method, &api_segs[1..], &body),
         _ => err(404, "not found"),

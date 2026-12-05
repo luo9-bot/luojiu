@@ -195,6 +195,7 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 |------|------|
 | `ui.rs` | Web 管理界面（Vue 前端嵌入） |
 | `handlers.rs` | API 端点：config、memory、anti-injection 等 |
+| `log_api.rs` | 运行日志读取：滚动文件尾部解析、文件名白名单，供 WebUI 检索与问题定位 |
 | `backup.rs` | 数据备份 |
 | `mod.rs` | HTTP 服务器（tiny_http） |
 

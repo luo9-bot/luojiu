@@ -104,6 +104,7 @@ import AnalyticsView from './views/AnalyticsView.vue'
 import HumanityView from './views/HumanityView.vue'
 import RelationshipsView from './views/RelationshipsView.vue'
 import GrowthLabView from './views/GrowthLabView.vue'
+import LogsView from './views/LogsView.vue'
 
 const I = {
   core: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.5"/><circle cx="10" cy="10" r="3" stroke="currentColor" stroke-width="1.5"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
@@ -129,6 +130,7 @@ const I = {
   relationships: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><circle cx="7" cy="7" r="3" stroke="currentColor" stroke-width="1.5"/><circle cx="13" cy="7" r="3" stroke="currentColor" stroke-width="1.5"/><path d="M3 17c0-2.2 1.8-4 4-4s4 1.8 4 4M9 17c0-2.2 1.8-4 4-4s4 1.8 4 4" stroke="currentColor" stroke-width="1.5"/></svg>',
   security: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><path d="M3 3h14l-5.5 6.5V16l-3 1.5v-8L3 3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
   social: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><circle cx="6" cy="6" r="2.5" stroke="currentColor" stroke-width="1.5"/><circle cx="14.5" cy="8" r="2" stroke="currentColor" stroke-width="1.5"/><circle cx="9" cy="14" r="2" stroke="currentColor" stroke-width="1.5"/><path d="M7.5 7.5L13 9M7.8 12.5L10.5 9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity="0.6"/></svg>',
+  logs: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><rect x="3" y="3" width="14" height="14" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M6 7h8M6 10h8M6 13h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
 }
 
 const loggedIn = ref(false)
@@ -168,6 +170,7 @@ const tabs = [
   { id: 'anti-injection', name: '防注入', group: '系统', icon: I['anti-injection'], desc: '安全防护', comp: AntiInjectionView },
   { id: 'archive', name: '归档', group: '系统', icon: I.archive, desc: '数据归档', comp: ArchiveView },
   { id: 'backups', name: '备份', group: '系统', icon: I.backups, desc: '数据备份', comp: BackupsView },
+  { id: 'logs', name: '运行日志', group: '系统', icon: I.logs, desc: '日志检索 · 问题定位', comp: LogsView },
 ]
 
 const navGroups = computed(() => {

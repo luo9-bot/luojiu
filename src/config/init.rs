@@ -72,6 +72,15 @@ pub(crate) fn default_data_path() -> PathBuf {
     to_absolute(&PathBuf::from("data").join("plugin_ai_chat"))
 }
 
+/// 日志目录
+///
+/// 与数据目录同源推导：`plugin_main` 建 subscriber 时 `DATA_DIR` 还没设置，
+/// 不能走 `data_dir()`；admin 的日志接口则在配置就绪后访问。两处各写一遍
+/// `join("logs")` 才是隐患——推导规则一改，读的和写的就不在同一目录。
+pub(crate) fn logs_dir() -> PathBuf {
+    default_data_path().join("logs")
+}
+
 /// 配置文件读不出来（不存在/解析失败）时的兜底配置
 fn fallback_config() -> Config {
     Config {
