@@ -298,6 +298,7 @@ const sections = [
     fields: [
       { key: 'log.enabled', label: '日志文件输出', type: 'bool' },
       { key: 'log.level', label: '日志级别', type: 'string' },
+      { key: 'log.retention_days', label: '日志保留天数(0=不清理)', type: 'number' },
     ]
   },
   { id: 'admin', label: '管理', color: 'var(--text-2)',

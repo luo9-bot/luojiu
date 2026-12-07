@@ -35,6 +35,7 @@ pub(crate) mod emoji;
 pub(crate) mod emotion;
 pub(crate) mod extension;
 pub(crate) mod learner;
+pub(crate) mod log_files;
 pub(crate) mod memory;
 pub(crate) mod mind;
 pub(crate) mod person_info;

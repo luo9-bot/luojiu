@@ -18,9 +18,8 @@ use std::path::{Path, PathBuf};
 use tiny_http::{Method, Response};
 
 use super::{err, ok};
+use crate::log_files::is_log_file_name;
 
-/// 滚动文件前缀（`rolling::daily(&dir, "ai_chat.log")`）
-const LOG_PREFIX: &str = "ai_chat.log";
 /// 单次最多读入的文件尾部字节数
 const MAX_TAIL_BYTES: u64 = 512 * 1024;
 /// 默认返回条目数
@@ -98,6 +97,7 @@ pub(crate) fn handle_logs(method: &Method, url: &str) -> Response<std::io::Curso
     ok(serde_json::json!({
         "enabled": cfg.enabled,
         "level": cfg.level,
+        "retention_days": cfg.retention_days,
         "dir": dir.to_string_lossy(),
         "files": files.iter().map(|f| serde_json::json!({
             "name": f.name,
@@ -116,17 +116,6 @@ pub(crate) fn handle_logs(method: &Method, url: &str) -> Response<std::io::Curso
 }
 
 // ── 文件选择 ───────────────────────────────────────────────────
-
-/// 日志文件名白名单：只允许本插件滚动文件可能出现的字符
-///
-/// 拒绝的正是路径穿越：`../config.yaml`NaN`config.yaml` 不以前缀开头。
-fn is_log_file_name(name: &str) -> bool {
-    name.starts_with(LOG_PREFIX)
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
 
 /// 列出日志文件（修改时间倒序，最多 `MAX_FILES` 个）
 fn list_files(dir: &Path) -> Vec<LogFile> {

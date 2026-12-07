@@ -419,6 +419,14 @@ pub(crate) struct LogConfig {
     /// 日志级别: "debug" | "info" | "warn" | "error"，默认 "info"
     #[serde(default = "default_log_level")]
     pub level: String,
+    /// 滚动日志保留天数：超过这个天数没有写入的 `ai_chat.log.*` 会在周期维护里被删除；
+    /// 0 表示不自动清理（保留全部历史）
+    #[serde(default = "default_log_retention_days")]
+    pub retention_days: u32,
+}
+
+fn default_log_retention_days() -> u32 {
+    14
 }
 
 impl Default for LogConfig {
@@ -426,6 +434,7 @@ impl Default for LogConfig {
         Self {
             enabled: default_true(),
             level: default_log_level(),
+            retention_days: default_log_retention_days(),
         }
     }
 }

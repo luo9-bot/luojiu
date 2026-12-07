@@ -24,7 +24,7 @@
       <div class="log-meta">
         <span v-if="error" class="meta-error">读取失败：{{ error }}</span>
         <span v-else-if="!enabled" class="meta-warn">配置里 log.enabled = false：不再写新日志，历史文件仍可查看</span>
-        <span v-else>日志级别 <b>{{ cfgLevel || '-' }}</b> · 目录 <code>{{ dir || '-' }}</code></span>
+        <span v-else>日志级别 <b>{{ cfgLevel || '-' }}</b> · 日志保留 <b>{{ retentionLabel }}</b> · 目录 <code>{{ dir || '-' }}</code></span>
         <span class="muted">{{ file || '暂无文件' }}<template v-if="truncated">（只读取文件末尾 512 KB）</template></span>
       </div>
 
@@ -63,11 +63,18 @@ const autoRefresh = ref(false)
 const enabled = ref(true)
 const cfgLevel = ref('')
 const dir = ref('')
+const retentionDays = ref(null)
 const truncated = ref(false)
 const error = ref('')
 let timer = null
 
 const minRank = computed(() => RANK[level.value] ?? 0)
+
+const retentionLabel = computed(() => {
+  if (retentionDays.value === 0) return '全部'
+  if (retentionDays.value == null) return '-'
+  return retentionDays.value + ' 天'
+})
 
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
@@ -116,6 +123,7 @@ async function load() {
     enabled.value = d.enabled !== false
     cfgLevel.value = d.level || ''
     dir.value = d.dir || ''
+    retentionDays.value = d.retention_days ?? null
     truncated.value = !!d.truncated
     error.value = ''
   } catch (e) {

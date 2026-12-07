@@ -17,6 +17,7 @@ use crate::ai;
 use crate::anti_injection;
 use crate::config;
 use crate::emotion;
+use crate::log_files;
 use crate::memory;
 use crate::schedule;
 use crate::util;
@@ -320,6 +321,9 @@ fn run_periodic_maintenance() {
     // 工作记忆清理 (每次周期检查都执行，轻量级)
     let expire_hours = config::get().memory.working_memory_expire_hours;
     working_memory::cleanup(expire_hours * 3600);
+
+    // 滚动日志保留：每天扫描一次，删掉超过 `log.retention_days` 没再写入的文件
+    log_files::run();
 
     // SharedState 清理不活跃条目（释放内存）
     {
