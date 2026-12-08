@@ -307,6 +307,8 @@ pub extern "C" fn plugin_main() {
         .init();
 
     config::init();
+    // 私聊对话历史落在状态库里：启动后先把最近一段装回内存，聊天不因重启断片。
+    conversation::history::restore(config::get().conversation.max_history);
     extension::initialize();
     let _extension_shutdown = extension::ShutdownGuard;
     // Growth Lab Phase A is initialized before live message processing; it only records telemetry.

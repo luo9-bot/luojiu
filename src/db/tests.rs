@@ -23,6 +23,7 @@ fn schema_contains_every_expected_table() {
         "person",
         "relationship",
         "reminder",
+        "conversation_turn",
     ] {
         let found: i64 = db
             .with_conn(|conn| {
@@ -320,4 +321,50 @@ fn per_user_state_round_trips_on_both_tables() {
             vec![(4242, "{}".to_string())]
         );
     }
+}
+
+/// 私聊历史必须能跨重启被读回来：写入即按窗口裁剪、按用户隔离、
+/// 按时间窗过滤，遗忘后清干净。
+///
+/// 这四条正是 `conversation::history` 的四个边界：写窗口决定重启后
+/// 装回来多少，时间窗决定"多久以前算过去"，清空决定"遗忘是不是真的"。
+#[test]
+fn private_conversation_turns_trim_isolate_and_clear() {
+    let db = Db::open_in_memory().expect("内存库");
+
+    for index in 0..5 {
+        db.append_private_turn(7, "user", &format!("m{index}"), 3)
+            .expect("写入");
+    }
+    db.append_private_turn(8, "user", "other", 10)
+        .expect("写入");
+
+    let turns = db.private_turns_since(0).expect("读取");
+    let mine: Vec<&str> = turns
+        .iter()
+        .filter(|turn| turn.user_id == 7)
+        .map(|turn| turn.content.as_str())
+        .collect();
+    assert_eq!(
+        mine,
+        vec!["m2", "m3", "m4"],
+        "只留最近 keep 条，且保持旧 → 新"
+    );
+    assert!(
+        turns
+            .iter()
+            .any(|turn| turn.user_id == 8 && turn.content == "other"),
+        "用户之间必须隔离"
+    );
+
+    let future = crate::util::now_secs() as i64 + 60;
+    assert!(
+        db.private_turns_since(future).expect("读取").is_empty(),
+        "时间窗外的历史不该被恢复"
+    );
+
+    assert_eq!(db.clear_private_turns(7).expect("清空"), 3);
+    let left = db.private_turns_since(0).expect("读取");
+    assert_eq!(left.len(), 1, "只该剩下另一个用户的那一条");
+    assert!(left.iter().all(|turn| turn.user_id == 8));
 }

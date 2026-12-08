@@ -4,11 +4,12 @@ pub(crate) mod attention;
 pub(crate) mod batch;
 pub(crate) mod drift;
 pub(crate) mod handler;
+pub(crate) mod history;
 pub(crate) mod interruption;
 pub(crate) mod perception;
 pub(crate) mod turn;
 
-use crate::{batches, config, gate_read, is_admin, mind, read_shared_state, with_shared_state};
+use crate::{batches, config, gate_read, is_admin, mind, read_shared_state};
 use tracing::{debug, info, warn};
 
 /// 记录高风险处置，但不把一次消息拦截升级成永久黑名单。
@@ -428,7 +429,7 @@ pub(crate) fn handle_control_command(user_id: u64, msg: &str) -> Option<String> 
                 .map(|(i, (role, content))| format!("{}. [{}] {}", i + 1, role, content))
                 .collect::<Vec<_>>()
                 .join("\n");
-            with_shared_state(|s| s.forget_user_shared(user_id));
+            crate::conversation::history::forget(user_id);
             batches(|b| b.forget_user(user_id));
             info!(user_id, "cmd: forgot conversation");
             Some(format!(
@@ -440,7 +441,7 @@ pub(crate) fn handle_control_command(user_id: u64, msg: &str) -> Option<String> 
         "重启对话" => {
             let has = read_shared_state(|s| s.contexts.contains_key(&(0, user_id)));
             if has {
-                with_shared_state(|s| s.forget_user_shared(user_id));
+                crate::conversation::history::forget(user_id);
                 batches(|b| b.forget_user(user_id));
                 crate::memory::forget_all(user_id);
                 info!(user_id, "cmd: restarted conversation");
@@ -554,7 +555,7 @@ pub(crate) fn handle_admin_command(msg: &str, user_id: u64) -> Option<String> {
                     crate::set_blacklisted(crate::db::Actor::Command, uid, true);
                     crate::toggle_private_chat(crate::db::Actor::Command, uid, false);
                     batches(|b| b.forget_user(uid));
-                    with_shared_state(|s| s.forget_user_shared(uid));
+                    crate::conversation::history::forget(uid);
                     crate::mind::social::purge_user(uid);
                     format!("已拉黑用户{}，该用户的所有消息将被忽略", uid)
                 }

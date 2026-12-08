@@ -106,10 +106,14 @@ impl SharedState {
         })
     }
 
-    /// 向用户历史追加一条消息。
+    /// 向某个对话上下文追加一条消息（私聊/群聊共用同一套压缩窗口）。
+    ///
+    /// 私聊请走 [`Self::push_private_history`]——它在内存之外还会落盘；
+    /// 群聊里以某个成员为视角的历史（记忆提取、自动摘要用）直接走这里。
+    ///
     /// 超出窗口大小时，将需要压缩的数据提取出来，在锁外调用 AI，
     /// 然后重新获取锁写回摘要。避免持锁调用 AI 导致死锁。
-    pub(crate) fn push_history(
+    pub(crate) fn push_context_history(
         &mut self,
         group_id: u64,
         user_id: u64,
@@ -178,6 +182,40 @@ impl SharedState {
             .unwrap_or_default()
     }
 
+    /// 追加一条私聊历史（内存侧）
+    ///
+    /// 落盘与启动恢复在 `conversation::history`：共享状态只保管模型看到的
+    /// 那份，不直接依赖状态库。
+    pub(crate) fn push_private_history(
+        &mut self,
+        user_id: u64,
+        role: &str,
+        content: &str,
+        max_pairs: usize,
+    ) {
+        self.push_context_history(0, user_id, role, content, max_pairs);
+    }
+
+    /// 启动时把落盘的私聊历史装回内存（旧 → 新）
+    ///
+    /// 两次运行之间 `conversation.max_history` 可能被调小，
+    /// 装回来时按当前窗口再裁一次。
+    pub(crate) fn restore_private_history(
+        &mut self,
+        turns: Vec<(u64, String, String)>,
+        max_pairs: usize,
+    ) {
+        let keep = max_pairs.saturating_mul(2).max(2);
+        for (user_id, role, content) in turns {
+            let ctx = self.get_or_create_context(0, user_id);
+            ctx.history.push((role, content));
+            if ctx.history.len() > keep {
+                let drop = ctx.history.len() - keep;
+                ctx.history.drain(..drop);
+            }
+        }
+    }
+
     /// 向群级历史追加一条消息（群聊中跨用户可见）
     pub(crate) fn push_group_history(
         &mut self,
@@ -235,5 +273,28 @@ impl SharedState {
         for gid in inactive_groups {
             self.group_history.remove(&gid);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SharedState;
+
+    /// 装回来的历史必须保持旧 → 新，并按当前窗口裁掉最旧的部分。
+    #[test]
+    fn restoring_private_history_keeps_the_newest_window() {
+        let mut state = SharedState::new();
+        let turns = (0..5)
+            .map(|index| (7, "user".to_string(), format!("m{index}")))
+            .collect();
+        state.restore_private_history(turns, 2);
+
+        let restored: Vec<String> = state
+            .get_history_clone(0, 7)
+            .into_iter()
+            .map(|(_, content)| content)
+            .collect();
+        assert_eq!(restored, vec!["m1", "m2", "m3", "m4"]);
+        assert!(state.get_history_clone(0, 8).is_empty(), "不能串到别人身上");
     }
 }

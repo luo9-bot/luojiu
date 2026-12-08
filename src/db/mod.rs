@@ -19,6 +19,7 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::util::MutexExt;
 
+mod conversation;
 pub(crate) mod legacy;
 mod reminder;
 mod usage;

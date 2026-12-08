@@ -136,3 +136,16 @@ CREATE TABLE IF NOT EXISTS reminder (
 );
 CREATE INDEX IF NOT EXISTS idx_reminder_due ON reminder(fired_at, due_at);
 CREATE INDEX IF NOT EXISTS idx_reminder_target ON reminder(scope, target, fired_at);
+
+-- 私聊对话历史：模型真正看到的 (role, content) 消息序列只活在内存里，
+-- 进程一重启，上一句还在工作记忆/意识流里，提示词却从零开始。工作记忆
+-- 按群存、意识流是经历，都不能代替这份。每个用户只留最近一个窗口
+-- （写入时裁剪），启动时按时间窗装回内存。
+CREATE TABLE IF NOT EXISTS conversation_turn (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    role       TEXT    NOT NULL,          -- 'user' | 'assistant'
+    content    TEXT    NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_conversation_turn_user ON conversation_turn(user_id, id);

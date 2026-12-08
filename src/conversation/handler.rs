@@ -228,7 +228,7 @@ pub(crate) fn process_message(user_id: u64, message: &str) {
     }
 
     // 追加用户消息到对话历史
-    with_shared_state(|s| s.push_history(0, user_id, "user", &ai_message, max_history));
+    crate::conversation::history::push(user_id, "user", &ai_message, max_history);
 
     // ── 感知入流 + 夜间门控：夜间是睡眠，不是免打扰（危机除外） ──
     let crisis_level = crate::emotion::get_state(user_id).crisis_level;
@@ -332,10 +332,8 @@ fn finish_private_reply(user_id: u64, user_message: &str, reply: &str) {
     info!(user_id, reply, "voice: private reply sent");
 
     let cfg = config::get();
-    with_shared_state(|s| {
-        s.push_history(0, user_id, "assistant", reply, cfg.conversation.max_history);
-        s.record_reply(0, user_id);
-    });
+    crate::conversation::history::push(user_id, "assistant", reply, cfg.conversation.max_history);
+    with_shared_state(|s| s.record_reply(0, user_id));
 
     // 社交电量：主动回复消耗
     if cfg.humanity.social_battery_enabled {
@@ -683,7 +681,7 @@ fn speak_and_deliver_group(
             text_only
         };
         with_shared_state(|s| {
-            s.push_history(group_id, u.user_id, "user", &stored, max_history);
+            s.push_context_history(group_id, u.user_id, "user", &stored, max_history);
         });
     }
 
@@ -798,7 +796,7 @@ fn finish_group_reply(group_id: u64, primary: u64, utterances: &[GroupUtterance]
 
     let cfg = config::get();
     with_shared_state(|s| {
-        s.push_history(
+        s.push_context_history(
             group_id,
             primary,
             "assistant",
