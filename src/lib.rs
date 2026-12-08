@@ -59,7 +59,10 @@ pub(crate) mod working_memory;
 
 mod maintenance;
 
-use maintenance::{LAST_MEMORY_REVIEW, LAST_PROACTIVE_CHECK, schedule_periodic_maintenance};
+use maintenance::{
+    LAST_MEMORY_REVIEW, LAST_PROACTIVE_CHECK, schedule_periodic_maintenance,
+    schedule_reminder_tick,
+};
 
 // ── 测试模式下的 stub ────────────────────────────────────────
 #[cfg(not(feature = "plugin"))]
@@ -497,6 +500,8 @@ pub extern "C" fn plugin_main() {
 
         // 周期性维护：这里只做判定与投递，维护本身在后台线程
         schedule_periodic_maintenance();
+        // 提醒有自己的节拍（30s），不跟维护间隔一起变慢
+        schedule_reminder_tick();
 
         // ── 版本查询 ──
         if let Some(json) = ver_topic.pop(ver_sub)

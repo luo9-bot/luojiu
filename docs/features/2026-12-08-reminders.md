@@ -243,4 +243,39 @@ CREATE TABLE IF NOT EXISTS reminder (
   （间隔边界 2 条、管理 API 的 405/400/清空 3 条替换了原来单条的 405 测试）；
 - `cd frontend && npm run build`：通过；`cargo check` 期间 `build.rs`
   已按指纹重建并嵌入新页面，页面与配置项都在内嵌 UI 里。
+## 10. 第四轮：服务端分页与重启后的补发
+
+### 分页（列表不再整表返回）
+
+| 位置 | 之前 | 现在 |
+|------|------|------|
+| 接口 | `GET /api/reminders` 返回 pending 100 + recent 100 | `?kind=pending|fired&offset=&limit=&q=`，返回 `{kind, offset, limit, total, counts, items}` |
+| 查询 | 全表读 | `LIMIT/OFFSET`，搜索与分页共用同一 `WHERE` |
+| 页面 | 一屏列表 | 待发/已发两栏，20/50/100 每页，上一页/下一页，回车搜索 |
+
+两个细节：
+
+- `limit` 默认 20、上限 100。再大就不是"翻着看"，而是导出，会把整表拉进浏览器。
+- 搜索在服务端完成（`q` 命中内容或号码）。若只在当前页做前端过滤，
+  "总数 / 页数"会与实际结果不一致——这是分页与搜索拼在一起时最常见的错。
+
+### 重启后依旧执行
+
+提醒本来就写在状态库（SQLite/WAL），重启不丢。这一轮补的是让它"真的按时响"：
+
+1. **独立节拍**：投递从周期维护里拆出来，改成 `schedule_reminder_tick`（30 秒）。
+   周期维护的间隔是 `proactive.check_interval`，可被调大；提醒不能跟着一起变慢。
+   单飞标志保证同一时刻只有一个扫描线程，否则两轮扫描会各发一次。
+2. **补发说明**：停运期间错过的提醒，恢复后第一次扫描就发出；迟到 ≥1 小时时
+   消息里注明"本来该在 … 提醒你"，避免用户误以为这是刚刚才安排的。
+3. **持久化测试**：`reminders_survive_a_reopen` 用真实文件库写入 → 关闭 → 重新打开，
+   断言提醒还在、且能被 `due_reminders` 捡到——这正是重启后补发走的同一条路径。
+
+### 验收
+
+- `cargo check --all-targets`：通过，0 error / 0 warning；
+- `cargo test --lib`：**359 passed / 0 failed**（新增分页/过滤 1 条、文件库重开 1 条、
+  API 查询串与中文解码 1 条）；
+- `cd frontend && npm run build`：通过，页面与分页控件已嵌入。
+
 

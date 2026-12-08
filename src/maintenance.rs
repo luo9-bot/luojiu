@@ -34,6 +34,28 @@ pub(crate) static LAST_PROACTIVE_CHECK: AtomicU64 = AtomicU64::new(0);
 /// 上次记忆审查时间
 pub(crate) static LAST_MEMORY_REVIEW: AtomicU64 = AtomicU64::new(0);
 
+/// 提醒扫描节拍（秒）：与周期维护解耦
+///
+/// 提醒是"到点必须响"的委托，不该随 `proactive.check_interval` 被调大而迟到；
+/// 固定 30 秒扫一次，重启后最多半分钟就能补发停运期间错过的提醒。
+const REMINDER_TICK_SECS: u64 = 30;
+
+/// 上次提醒扫描时间
+static LAST_REMINDER_CHECK: AtomicU64 = AtomicU64::new(0);
+
+/// 一次提醒扫描是否还在跑：同一时刻只允许一个扫描线程，
+/// 否则两轮扫描会同时看到同一批到点行、各发一次。
+static REMINDER_SCANNING: AtomicBool = AtomicBool::new(false);
+
+/// 释放提醒扫描标志的 RAII 守卫（panic 时也能复位）
+struct ReminderScanGuard;
+
+impl Drop for ReminderScanGuard {
+    fn drop(&mut self) {
+        REMINDER_SCANNING.store(false, Ordering::Release);
+    }
+}
+
 // ── 周期性检查 ──────────────────────────────────────────────────
 
 /// 一次周期维护是否还在跑
@@ -77,6 +99,27 @@ pub(crate) fn schedule_periodic_maintenance() {
     thread::spawn(|| {
         let _guard = MaintenanceGuard;
         run_periodic_maintenance();
+    });
+}
+
+/// 提醒的独立节拍：只判定与投递，扫描本身在后台线程
+///
+/// 从周期维护里拆出来的理由：提醒的截止时间是用户给的确定时刻，
+/// 而周期维护的间隔是可配置的（默认 60s，调大后提醒会跟着迟到）。
+/// 这条路径必须自己有一个稳定的节拍，重启后也靠它补发停运期间错过的提醒。
+pub(crate) fn schedule_reminder_tick() {
+    let now = util::now_secs();
+    if now.saturating_sub(LAST_REMINDER_CHECK.load(Ordering::Relaxed)) < REMINDER_TICK_SECS {
+        return;
+    }
+    LAST_REMINDER_CHECK.store(now, Ordering::Relaxed);
+    if REMINDER_SCANNING.swap(true, Ordering::AcqRel) {
+        debug!("reminder: 上一轮扫描尚未结束，跳过本轮");
+        return;
+    }
+    thread::spawn(|| {
+        let _guard = ReminderScanGuard;
+        reminder::fire_due();
     });
 }
 
@@ -266,10 +309,6 @@ fn run_periodic_maintenance() {
 
     // 推进到期事项：等待超时不会被虚构为完成，只转为需要决定下一步。
     personal_tasks::review_due_tasks();
-
-    // 用户委托的提醒：到点投递（会话已关闭则跳过，见 reminder::fire_due）。
-    // 放在维护线程上：这里已经是后台线程，扫描 + 发送都不碰 1ms 主循环。
-    reminder::fire_due();
 
     // 愿望期限：到期目标的期限变成她自己的"想起"（意图堆）
     if config::get().humanity.wish_enabled {

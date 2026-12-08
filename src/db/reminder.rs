@@ -44,6 +44,16 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReminderRow> {
     })
 }
 
+/// 模糊匹配的查询参数：空查询用空串（SQL 里 `?1 = ''` 短路），否则包成 `%q%`
+fn like_pattern(query: &str) -> String {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        format!("%{trimmed}%")
+    }
+}
+
 impl Db {
     /// 记下一条提醒，返回新 id
     pub(crate) fn add_reminder(
@@ -102,6 +112,86 @@ impl Db {
             ))?;
             let rows = statement.query_map(rusqlite::params![limit as i64], read_row)?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+    }
+
+    /// 分页读待发提醒；`query` 非空时按内容或号码过滤
+    ///
+    /// 管理台一页一页看，不能把整表拉进内存：提醒会随重复规则长期累积。
+    pub(crate) fn pending_reminders_page(
+        &self,
+        offset: usize,
+        limit: usize,
+        query: &str,
+    ) -> Result<Vec<ReminderRow>, DbError> {
+        let pattern = like_pattern(query);
+        self.with_conn(|conn| {
+            let mut statement = conn.prepare(&format!(
+                "SELECT {COLUMNS} FROM reminder
+                 WHERE fired_at = 0
+                   AND (?1 = '' OR content LIKE ?1 OR CAST(target AS TEXT) LIKE ?1)
+                 ORDER BY due_at, id
+                 LIMIT ?2 OFFSET ?3"
+            ))?;
+            let rows = statement.query_map(
+                rusqlite::params![pattern, limit as i64, offset as i64],
+                read_row,
+            )?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+    }
+
+    /// 待发提醒总数（分页用）
+    pub(crate) fn pending_reminders_count(&self, query: &str) -> Result<usize, DbError> {
+        let pattern = like_pattern(query);
+        self.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM reminder
+                 WHERE fired_at = 0
+                   AND (?1 = '' OR content LIKE ?1 OR CAST(target AS TEXT) LIKE ?1)",
+                rusqlite::params![pattern],
+                |row| row.get(0),
+            )?;
+            Ok(count as usize)
+        })
+    }
+
+    /// 分页读已投递的提醒（最新在前）
+    pub(crate) fn fired_reminders_page(
+        &self,
+        offset: usize,
+        limit: usize,
+        query: &str,
+    ) -> Result<Vec<ReminderRow>, DbError> {
+        let pattern = like_pattern(query);
+        self.with_conn(|conn| {
+            let mut statement = conn.prepare(&format!(
+                "SELECT {COLUMNS} FROM reminder
+                 WHERE fired_at > 0
+                   AND (?1 = '' OR content LIKE ?1 OR CAST(target AS TEXT) LIKE ?1)
+                 ORDER BY fired_at DESC, id DESC
+                 LIMIT ?2 OFFSET ?3"
+            ))?;
+            let rows = statement.query_map(
+                rusqlite::params![pattern, limit as i64, offset as i64],
+                read_row,
+            )?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+    }
+
+    /// 已投递总数（分页用）
+    pub(crate) fn fired_reminders_count(&self, query: &str) -> Result<usize, DbError> {
+        let pattern = like_pattern(query);
+        self.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM reminder
+                 WHERE fired_at > 0
+                   AND (?1 = '' OR content LIKE ?1 OR CAST(target AS TEXT) LIKE ?1)",
+                rusqlite::params![pattern],
+                |row| row.get(0),
+            )?;
+            Ok(count as usize)
         })
     }
 
@@ -188,22 +278,6 @@ impl Db {
         })
     }
 
-    /// 最近投递过的提醒（管理台用；最新在前）
-    pub(crate) fn recent_fired_reminders(
-        &self,
-        limit: usize,
-    ) -> Result<Vec<ReminderRow>, DbError> {
-        self.with_conn(|conn| {
-            let mut statement = conn.prepare(&format!(
-                "SELECT {COLUMNS} FROM reminder
-                 WHERE fired_at > 0
-                 ORDER BY fired_at DESC, id DESC
-                 LIMIT ?1"
-            ))?;
-            let rows = statement.query_map(rusqlite::params![limit as i64], read_row)?;
-            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-        })
-    }
 }
 
 /// 老库补列：`CREATE TABLE IF NOT EXISTS` 不会给已存在的表加列
@@ -261,7 +335,64 @@ mod tests {
         // 第二次标记不算"有变化"，避免重复投递时把它当成新事件
         assert!(!db.finish_reminder(early, now).expect("重复标记"));
         assert_eq!(db.due_reminders(now).expect("读").len(), 0);
-        assert_eq!(db.recent_fired_reminders(10).expect("读").len(), 1);
+        assert_eq!(db.fired_reminders_page(0, 10, "").expect("读").len(), 1);
+    }
+
+    #[test]
+    fn pagination_splits_and_filters() {
+        let db = memory_db();
+        let now = 1_000_000;
+        for i in 0..5 {
+            db.add_reminder(
+                Scope::Private,
+                9,
+                9,
+                &format!("事项{i}"),
+                now + 100 + i * 60,
+                "",
+            )
+            .expect("写入");
+        }
+        // 第 2 页（每页 2 条）：按到点时间升序，拿到第 3、4 条
+        let page = db.pending_reminders_page(2, 2, "").expect("分页");
+        let texts: Vec<&str> = page.iter().map(|row| row.content.as_str()).collect();
+        assert_eq!(texts, vec!["事项2", "事项3"]);
+        assert_eq!(db.pending_reminders_count("").expect("计数"), 5);
+
+        // 过滤：内容命中 1 条，计数与分页共用同一条件
+        assert_eq!(db.pending_reminders_count("事项3").expect("计数"), 1);
+        assert_eq!(db.pending_reminders_page(0, 10, "事项3").expect("分页").len(), 1);
+        assert_eq!(db.pending_reminders_page(0, 10, "不存在").expect("分页").len(), 0);
+    }
+
+    /// 重启后提醒仍然在：状态库是唯一权威，扫描按 due_at 捡回来
+    #[test]
+    fn reminders_survive_a_reopen() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "plugin_ai_chat_reminder_{}_{nanos}.db",
+            std::process::id()
+        ));
+        let due = crate::util::now_secs() + 3_600;
+        {
+            let db = Db::open(&path).expect("打开");
+            db.add_reminder(Scope::Private, 42, 42, "吃药", due, "")
+                .expect("写入");
+        }
+        // 模拟重启：换一个连接重新打开同一个文件
+        let db = Db::open(&path).expect("重开");
+        let rows = db.pending_reminders(Scope::Private, 42).expect("读");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].content, "吃药");
+        // 重启后的第一次到点扫描能捡到它（这正是补发停运期间提醒的路径）
+        assert_eq!(db.due_reminders(due + 1).expect("扫描").len(), 1);
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
     }
 
     #[test]

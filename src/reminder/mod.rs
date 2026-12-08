@@ -33,9 +33,6 @@ const LIST_LIMIT: usize = 10;
 /// 管理员 `提醒列表` 一次最多列几条（全局，跨会话）
 const ADMIN_LIST_LIMIT: usize = 20;
 
-/// 管理台台账一次最多返回几条（未到点 + 最近投递各一份）
-const SNAPSHOT_LIMIT: usize = 100;
-
 /// 相对时间最远一年：再远的"提醒"更像日程，属于 `schedule/`
 const MAX_RELATIVE_SECS: u64 = 366 * 86_400;
 
@@ -354,7 +351,18 @@ pub(crate) fn fire_due() {
             crate::gate_read(|gate| gate.is_private_active(row.target))
         };
         if active {
-            let text = format!("提醒你一下：{}", row.content);
+            // 停运期间错过的提醒在重启后补发：迟到很久时说明原定时刻，
+            // 否则用户会以为这是刚刚才决定要提醒的
+            let late = now.saturating_sub(row.due_at);
+            let text = if late >= 3_600 {
+                format!(
+                    "提醒你一下（本来该在 {} 提醒你）：{}",
+                    describe(row.due_at),
+                    row.content
+                )
+            } else {
+                format!("提醒你一下：{}", row.content)
+            };
             let (group_id, user_id) = if group { (row.target, 0) } else { (0, row.target) };
             crate::sender::safe_send_quiet(group_id, user_id, &text);
             info!(id = row.id, group, target = row.target, "reminder: 已投递");
@@ -389,32 +397,19 @@ pub(crate) fn fire_due() {
     }
 }
 
-/// 管理台台账：未到点 + 最近投递过的（只读）
-pub(crate) fn snapshot() -> serde_json::Value {
-    let pending = db::db()
-        .all_pending_reminders(SNAPSHOT_LIMIT)
-        .unwrap_or_default();
-    let recent = db::db()
-        .recent_fired_reminders(SNAPSHOT_LIMIT)
-        .unwrap_or_default();
-    let view = |row: &db::ReminderRow| {
-        serde_json::json!({
-            "id": row.id,
-            "scope": row.scope,
-            "target": row.target,
-            "created_by": row.created_by,
-            "content": row.content,
-            "due_at": row.due_at,
-            "repeat_cron": row.repeat_cron,
-            "repeat": cron::repeat_of(&row.repeat_cron).label(),
-            "created_at": row.created_at,
-            "fired_at": row.fired_at,
-        })
-    };
+/// 管理台台账里的一行（分页接口与其它读侧共用同一形状）
+pub(crate) fn row_json(row: &db::ReminderRow) -> serde_json::Value {
     serde_json::json!({
-        "pending": pending.iter().map(view).collect::<Vec<_>>(),
-        "recent": recent.iter().map(view).collect::<Vec<_>>(),
-        "counts": { "pending": pending.len() },
+        "id": row.id,
+        "scope": row.scope,
+        "target": row.target,
+        "created_by": row.created_by,
+        "content": row.content,
+        "due_at": row.due_at,
+        "repeat_cron": row.repeat_cron,
+        "repeat": cron::repeat_of(&row.repeat_cron).label(),
+        "created_at": row.created_at,
+        "fired_at": row.fired_at,
     })
 }
 
