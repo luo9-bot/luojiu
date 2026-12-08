@@ -130,7 +130,9 @@ CREATE TABLE IF NOT EXISTS reminder (
     content    TEXT    NOT NULL,
     due_at     INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
-    fired_at   INTEGER NOT NULL DEFAULT 0  -- 0 = 还没到点
+    fired_at   INTEGER NOT NULL DEFAULT 0, -- 0 = 还没到点
+    -- 七段 cron（秒 分 时 日 月 星期 年）：空 = 一次性；非空 = 重复
+    repeat_cron TEXT   NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_reminder_due ON reminder(fired_at, due_at);
 CREATE INDEX IF NOT EXISTS idx_reminder_target ON reminder(scope, target, fired_at);

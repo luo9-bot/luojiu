@@ -219,7 +219,7 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 | 回复效果追踪 | `reply_effect/` | ASI 评分、LLM Judge、观察窗口 |
 | 活动生命周期 | `activity/` | 日常生活模拟（训练/吃饭/睡觉/工作/外出/洗澡） |
 | 个人任务 | `personal_tasks/` | 从对话提取承诺、到期复核；相关承诺随对话回灌提示词，WebUI「心灵 → 承诺」可查看 |
-| 提醒 | `reminder.rs` | 用户委托的一次性到点提醒：`提醒我:` 命令、状态库 `reminder` 表、维护线程到点投递；只读台账 `GET /api/reminders` |
+| 提醒 | `reminder/` | 用户委托的到点提醒：`提醒我:` 命令 + 模型工具 `set_reminder`（把人话理解成绝对时刻，换算成七段 cron 落库），维护线程到点投递与重复排期；只读台账 `GET /api/reminders` |
 | 人物档案 | `person_info/` | 用户关系、记忆点、群昵称 |
 | 视觉处理 | `vision/` | 图片 CQ 码解析、图片 URL 提取 |
 | Emoji 处理 | `emoji/` | Unicode emoji 过滤、纯 emoji 检测 |

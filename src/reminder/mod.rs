@@ -5,12 +5,19 @@
 //! 也不与 `personal_tasks`（她答应过的事）混用：那是她的承诺台账，
 //! 这里是用户写下的、有确切时刻的委托；两者的投递时机与责任人不同。
 //!
+//! 两条入口，同一个落库与投递路径：
+//! - 命令 `提醒我:<时间> <内容>`：语法确定，不经过模型；
+//! - 她说「提醒我九点吃药」：模型调 `set_reminder` 工具，把话理解成绝对时刻，
+//!   再由 [`cron`] 换算成七段 cron（模型不直接写 cron，换算交给确定性代码）。
+//!
 //! 分工：
-//! - 命令解析与一次 INSERT 在消息路径上（与 `开启对话` 同级）；
+//! - 落库在消息路径上（与 `开启对话` 同级）；
 //! - 到点扫描在 `maintenance` 的后台线程里，误差 ≤ 检查间隔（默认 60s）；
 //! - 投递走 `sender::safe_send_quiet`（自己开线程发送）。
 //!
 //! 行尾：LF。
+
+pub(crate) mod cron;
 
 use tracing::{debug, info, warn};
 
@@ -68,34 +75,77 @@ fn create(scope: Scope, target: u64, user_id: u64, body: &str) -> String {
 
     let now = util::now_secs();
     let due_at = match parse_due(when, now) {
-        Ok(due) if due > now => due,
-        Ok(_) => return "这个时间已经过去了，再给我一个以后的时刻吧。".to_string(),
+        Ok(due) => due,
         Err(reason) => return reason,
     };
+    let repeat_cron = cron::one_off(due_at);
+    push(scope, target, user_id, what, due_at, &repeat_cron).unwrap_or_else(|reason| reason)
+}
 
+/// 模型工具入口：把「明天早上九点」这类话落成 cron 与首次触发时刻
+///
+/// 模型只负责理解语义（哪一天、几点、要不要重复），cron 由 [`cron::build`]
+/// 生成：让模型直接写 cron 才是真正的错误来源（星期、闰日、七段顺序）。
+pub(crate) fn schedule(
+    scope: Scope,
+    target: u64,
+    user_id: u64,
+    content: &str,
+    when: cron::When,
+    repeat: cron::Repeat,
+) -> Result<String, String> {
+    if !crate::config::get().reminder.enabled {
+        return Err("提醒功能没开。".to_string());
+    }
+    let content = content.trim();
+    if content.is_empty() {
+        return Err("set_reminder 需要 content（到点要说的那句话）。".to_string());
+    }
+    let repeat_cron = cron::build(when, repeat)?;
+    let due_at = when.due_at();
+    push(scope, target, user_id, content, due_at, &repeat_cron)
+}
+
+/// 两条入口共同的落库路径：过期判定、名额检查、写入、回话
+fn push(
+    scope: Scope,
+    target: u64,
+    user_id: u64,
+    content: &str,
+    due_at: u64,
+    repeat_cron: &str,
+) -> Result<String, String> {
+    if due_at <= util::now_secs() {
+        return Err("这个时间已经过去了，再给我一个以后的时刻吧。".to_string());
+    }
     let limit = crate::config::get().reminder.max_pending.max(1);
     match db::db().pending_reminders(scope, target) {
         Ok(rows) if rows.len() >= limit => {
-            return format!(
+            return Err(format!(
                 "这个会话已经攒了 {} 条提醒了，先用「取消提醒」清掉一些吧。",
                 rows.len()
-            );
+            ));
         }
         Ok(_) => {}
         Err(error) => {
             warn!(%error, "reminder: 读取未到点提醒失败");
-            return "提醒列表读不出来，稍后再试一次。".to_string();
+            return Err("提醒列表读不出来，稍后再试一次。".to_string());
         }
     }
-
-    match db::db().add_reminder(scope, target, user_id, what, due_at) {
+    match db::db().add_reminder(scope, target, user_id, content, due_at, repeat_cron) {
         Ok(id) => {
             info!(id, group = scope == Scope::Group, target, "reminder: 已记下");
-            format!("好，{}提醒你：{}", describe(due_at), what)
+            let repeat = cron::repeat_of(repeat_cron);
+            let suffix = if repeat == cron::Repeat::None {
+                String::new()
+            } else {
+                format!("（{}）", repeat.label())
+            };
+            Ok(format!("好，{}提醒你：{content}{suffix}", describe(due_at)))
         }
         Err(error) => {
             warn!(%error, "reminder: 写入失败");
-            "记下来的时候出了点问题，稍后再试一次。".to_string()
+            Err("记下来的时候出了点问题，稍后再试一次。".to_string())
         }
     }
 }
@@ -114,8 +164,14 @@ fn list(scope: Scope, target: u64) -> String {
     }
     let mut lines = vec![format!("这个会话有 {} 条提醒：", rows.len())];
     for (index, row) in rows.iter().take(LIST_LIMIT).enumerate() {
+        let repeat = cron::repeat_of(&row.repeat_cron);
+        let tag = if repeat == cron::Repeat::None {
+            String::new()
+        } else {
+            format!("（{}）", repeat.label())
+        };
         lines.push(format!(
-            "{}. {}  {}",
+            "{}. {}  {}{tag}",
             index + 1,
             describe(row.due_at),
             row.content
@@ -170,8 +226,30 @@ pub(crate) fn fire_due() {
         } else {
             debug!(id = row.id, group, target = row.target, "reminder: 会话已关闭，跳过投递");
         }
-        if let Err(error) = db::db().finish_reminder(row.id, now) {
-            warn!(%error, id = row.id, "reminder: 标记失败，下一轮会重试");
+        // 重复的排下一次；一次性的（cron 为空或是钉死日期的那一档）就此结束。
+        // 会话关着也照常推进排期：这次不打扰，不代表以后都不提醒。
+        let next = if row.repeat_cron.is_empty() {
+            None
+        } else {
+            match cron::next_after(&row.repeat_cron, now) {
+                Ok(next) => next,
+                Err(error) => {
+                    warn!(%error, id = row.id, "reminder: cron 无法求值，按一次性处理");
+                    None
+                }
+            }
+        };
+        match next {
+            Some(at) => {
+                if let Err(error) = db::db().reschedule_reminder(row.id, at) {
+                    warn!(%error, id = row.id, "reminder: 下一次排期失败");
+                }
+            }
+            None => {
+                if let Err(error) = db::db().finish_reminder(row.id, now) {
+                    warn!(%error, id = row.id, "reminder: 标记失败，下一轮会重试");
+                }
+            }
         }
     }
 }
@@ -192,6 +270,8 @@ pub(crate) fn snapshot() -> serde_json::Value {
             "created_by": row.created_by,
             "content": row.content,
             "due_at": row.due_at,
+            "repeat_cron": row.repeat_cron,
+            "repeat": cron::repeat_of(&row.repeat_cron).label(),
             "created_at": row.created_at,
             "fired_at": row.fired_at,
         })

@@ -97,13 +97,15 @@ CREATE TABLE IF NOT EXISTS reminder (
     target     INTEGER NOT NULL,   -- user_id 或 group_id
     created_by INTEGER NOT NULL,
     content    TEXT    NOT NULL,
-    due_at     INTEGER NOT NULL,
+    due_at     INTEGER NOT NULL,           -- 下次触发
     created_at INTEGER NOT NULL,
-    fired_at   INTEGER NOT NULL DEFAULT 0
+    fired_at   INTEGER NOT NULL DEFAULT 0, -- 0 = 还没到点
+    repeat_cron TEXT   NOT NULL DEFAULT '' -- 七段 cron；空 = 一次性
 );
 ```
 
-写入走状态库（唯一权威），不新增 JSON 文件。`fired_at = 0` 表示还没到点。
+写入走状态库（唯一权威），不新增 JSON 文件。`fired_at = 0` 表示还没到点；
+`repeat_cron` 是第二轮补的自然语言入口留下的重复规则（见 §8）。
 
 ### 并发与主循环
 
@@ -132,8 +134,9 @@ CREATE TABLE IF NOT EXISTS reminder (
   页面留作下一轮：新增视图并在 `App.vue` 导航登记，是独立的展示层改动。
 - **按序号取消单条**：只做「取消本会话全部」。序号会随插入/清理漂移，
   在群里容易取消错对象；要按条取消，等 WebUI 台账提供 id 再接。
-- **重复提醒（每天/每周）**：一次性提醒是「委托」的最小闭环；
-  重复规则属于日程系统（`schedule/`）的范畴，避免两套调度器。
+- **重复提醒**：第一版只做一次性；第二轮已补上（见 §8，存的是七段 cron）。
+  周期性的"日程 / 计划"仍归 `schedule/`：提醒只负责"到点说一句话"，
+  不参与日程生成与推进。
 - **让提醒进入她的记忆/意识流**：刻意不进。提醒是用户的委托，
   不是她的经历；进了意识流会让她在之后主动聊起「我提醒过你」，
   那不是这次要的效果。
@@ -152,14 +155,52 @@ CREATE TABLE IF NOT EXISTS reminder (
   指纹重建并写入 `frontend/.last-build`，所以 `cargo check` 走的是标准构建
   路径，没有旁路补丁。
 - `GET /api/reminders`：只读；非 GET 由 `admin::reminder_api` 的单测固定为 405。
+- 第二轮（自然语言入口，§8）复跑：`cargo check` 仍 0 error / 0 warning，
+  `cargo test --lib` **352 passed / 0 failed**；新增 `reminder::cron` 7 条
+  （一次性 / 每天 / 每周 / 每月每年 / 重复标签 / 非法表达式 / 一次性助手）。
 
 ## 7. 改动量与超出预算的部分
 
-实际约 800 行（新增 `reminder.rs` 399、`db/reminder.rs` 210、
-`admin/reminder_api.rs` 34，其余为接线与文档），其中测试约 190 行，
-比 400 行的预算多。
+两轮合计约 1300 行（第一轮 800：`reminder` 命令入口 + 状态库 + 投递 + 台账；
+第二轮 500：`reminder/cron` 生成与求值、`set_reminder` 工具、重复排期），
+其中测试约 300 行，明显超出 400 行的单轮预算。
 
-没有为了压到 400 行再切一刀：提醒的最小闭环是「解析 → 存储 → 到点投递 →
+没有为了压到 400 行再切一刀：提醒的最小闭环是「理解 → 存储 → 到点投递 →
 用户能查能取消」，少任何一段都无法验收（只做解析不投递，就是今天 README
-的状态）。已经按 §5 砍掉 WebUI、按序号取消、重复提醒三块；下一轮的前端页面
-会直接复用本轮的只读 API。
+的状态）。已经按 §5 砍掉 WebUI 与按序号取消；下一轮的前端页面会直接复用
+本轮的只读 API。
+
+## 8. 第二轮：自然语言入口（function call → cron）
+
+第一版只认 `提醒我:21:30 吃药` 这种标准写法，正常人不会那样说话
+（会说「提醒我九点吃药」「明天早上记得拿伞」）。第二轮把入口换成
+**她说人话，模型只做理解，换算仍由确定性代码完成**：
+
+| 环节 | 谁做 | 说明 |
+|------|------|------|
+| 听懂 | 模型 | 语音工具 `set_reminder(content, year, month, day, hour, minute, repeat)`；系统提示里本来就有当前时间 |
+| 换算 | `reminder::cron::build` | 绝对时刻 → 七段 cron；模型**不写 cron**，星期/闰日/段序是它最容易错的地方 |
+| 存储 | 状态库 | `repeat_cron` 保存规则，`due_at` 保存下次触发 |
+| 触发 | 维护线程 | 投递后 `next_after` 求下一次：有就推进 `due_at`，没有就结束 |
+
+生成的表达式（秒 分 时 日 月 星期 年，星期 0=周日）：
+
+| repeat | 表达式 |
+|--------|--------|
+| `none` | `0 M H D Mo * Y` |
+| `daily` | `0 M H * * * *` |
+| `weekly` | `0 M H * * W *` |
+| `monthly` | `0 M H D * * *` |
+| `yearly` | `0 M H D Mo * *` |
+
+几条刻意的取舍：
+
+- **语法收窄**：每段只接受 `*` 或具体数字，秒固定 0。既然表达式只由本模块
+  生成，"解析"就没有歧义，也不需要为模型写错 cron 兜底——它根本碰不到 cron。
+- **群聊仍只认管理员**：与命令式 `提醒我:` 同一条规矩；工具里显式拒绝非管理
+  员的群请求，否则谁都能让群里多一条定时广播。
+- **老库补列**：`db/reminder.rs::migrate` 用 `ALTER TABLE ... ADD COLUMN`
+  补 `repeat_cron`（`CREATE TABLE IF NOT EXISTS` 不会给已存在的表加列），
+  与 `mind/archive` 的做法一致。
+- **"每月 31 号"遇到 2 月跳过**：cron 语义如此（2 月没有 31 号），不补成 2 月末；
+  "每年 2 月 29 日"同理，四年才响一次。这是规则，不是 bug，测试里写明了。

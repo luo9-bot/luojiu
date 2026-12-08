@@ -156,6 +156,38 @@ fn search_web_tool() -> Tool {
     }
 }
 
+/// 替用户记一个到点提醒
+///
+/// 模型只负责把「明天早上九点」理解成年月日时分；cron 由
+/// `reminder::cron::build` 生成——让模型直接写 cron 才是真正的错误来源。
+fn set_reminder_tool() -> Tool {
+    Tool {
+        tool_type: "function".to_string(),
+        function: crate::ai::FunctionDef {
+            name: "set_reminder".to_string(),
+            description: "替对方记一个到点提醒。对方说「提醒我…」「到时候叫我」「明天记得提醒我…」时用。把他的话换算成绝对时刻（系统提示里有当前时间），重复的用 repeat。只填年月日时分，不要自己写 cron。"
+                .to_string(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "content": {"type": "string", "description": "到点要说的那句话，简短，用「你」称呼对方"},
+                    "year": {"type": "integer", "description": "首次触发的年份，如 2026"},
+                    "month": {"type": "integer", "description": "月份 1-12"},
+                    "day": {"type": "integer", "description": "日 1-31"},
+                    "hour": {"type": "integer", "description": "小时 0-23（东八区）"},
+                    "minute": {"type": "integer", "description": "分钟 0-59"},
+                    "repeat": {
+                        "type": "string",
+                        "enum": ["none", "daily", "weekly", "monthly", "yearly"],
+                        "description": "重复方式，默认 none（说「每天/每周」时才填）"
+                    }
+                },
+                "required": ["content", "year", "month", "day", "hour", "minute"]
+            }),
+        },
+    }
+}
+
 /// 计划工具集（她自己看清单、记进展、勾掉完成）
 ///
 /// 抽取出来是因为表达与回神两条路径都要给她同一套：
@@ -179,6 +211,9 @@ pub(super) fn voice_tools() -> Vec<Tool> {
     ];
     tools.extend(plan_tools());
     tools.extend(crate::extension::tool_defs());
+    if config::get().reminder.enabled {
+        tools.push(set_reminder_tool());
+    }
     if config::get().search.enabled {
         tools.push(search_web_tool());
     }
@@ -438,6 +473,54 @@ pub(super) fn execute_tool(
                 .to_string();
             execute_search(&query)
         }
+        "set_reminder" => {
+            let content = args
+                .get("content")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let part = |key: &str| args.get(key).and_then(|v| v.as_u64());
+            let (Some(year), Some(month), Some(day), Some(hour), Some(minute)) = (
+                part("year"),
+                part("month"),
+                part("day"),
+                part("hour"),
+                part("minute"),
+            ) else {
+                return ToolOutcome::Continue(
+                    "set_reminder 需要 year/month/day/hour/minute。先换算成绝对时刻再调。"
+                        .into(),
+                );
+            };
+            let repeat = args
+                .get("repeat")
+                .and_then(|v| v.as_str())
+                .map(crate::reminder::cron::Repeat::parse)
+                .unwrap_or(crate::reminder::cron::Repeat::None);
+            // 群聊里记在这个群，私聊里记在对面这个人身上：提醒属于“当时的会话”
+            // 群聊与命令式 `提醒我:` 同一条规矩：只认管理员（否则谁都能让群里多一条定时广播）
+            if group_id > 0 && !crate::is_admin(primary_user_id) {
+                return ToolOutcome::Continue(
+                    "这个群里记提醒要管理员来。你可以自己记着，或者让管理员跟我说。".into(),
+                );
+            }
+            let (scope, target) = if group_id > 0 {
+                (crate::db::Scope::Group, group_id)
+            } else {
+                (crate::db::Scope::Private, primary_user_id)
+            };
+            let when = crate::reminder::cron::When {
+                year,
+                month: month as u32,
+                day: day as u32,
+                hour: hour as u32,
+                minute: minute as u32,
+            };
+            match crate::reminder::schedule(scope, target, primary_user_id, content, when, repeat) {
+                Ok(line) => ToolOutcome::Continue(format!("{line}。照你自己的话说你记下了。")),
+                Err(reason) => ToolOutcome::Continue(reason),
+            }
+        }
         "finish" => {
             debug!(
                 group_id,
@@ -476,7 +559,7 @@ pub(super) fn execute_tool(
             ToolOutcome::Continue("已记下这个安排。你可以继续说话，或调用 finish。".into())
         }
         _ => ToolOutcome::Continue(
-            "未知工具，可用工具：query_memory、send_sticker、finish、plan_next、check_plan、add_plan、note_progress、finish_plan。".into(),
+            "未知工具，可用工具：query_memory、send_sticker、set_reminder、finish、plan_next、check_plan、add_plan、note_progress、finish_plan。".into(),
         ),
     }
 }

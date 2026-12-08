@@ -183,11 +183,19 @@ pub(crate) fn ts_to_month_str(secs: u64) -> String {
 
 /// 时间戳 → UTC+8 星期几（1=周一, 7=周日）
 pub(crate) fn weekday_cst_at(secs: u64) -> u32 {
+    weekday_of_day_index(day_index_cst(secs))
+}
+
+/// 东八区日序号 → 星期几（1=周一 … 7=周日）
+///
+/// 提醒的 cron 按"日"推进，手里只有日序号；把公式留在这里，而不是让调用方
+/// 把日序号当时间戳传进去（那样每个日期都会算成同一个星期）。
+pub(crate) fn weekday_of_day_index(day_index: u64) -> u32 {
     // 1970-01-01 是**周四**，因此日序号 0 对应 4。
     // 这里曾经写成 `((days + 3) % 7)` 再把 0 特判成 7——那会把周四算成周三，
     // 于是 `monday_of_week_str()` 得到的是"周一的前一天"，周计划的边界
     // 与 `current_weekday_eng()` 报给模型的星期都错了一天。
-    ((day_index_cst(secs) + 3) % 7) as u32 + 1
+    ((day_index + 3) % 7) as u32 + 1
 }
 
 /// 本周周一的日期字符串 "YYYY-MM-DD"（UTC+8）

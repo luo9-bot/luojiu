@@ -292,6 +292,8 @@ impl Db {
 
     fn prepare(conn: Connection) -> Result<Self, DbError> {
         conn.execute_batch(SCHEMA)?;
+        // 已存在的库不会因 CREATE TABLE IF NOT EXISTS 长出新列，这里补齐
+        reminder::migrate(&conn);
         // WAL：写不阻塞读，断电可恢复
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(|e| DbError::Open(e.to_string()))?;

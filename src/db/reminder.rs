@@ -22,10 +22,13 @@ pub(crate) struct ReminderRow {
     pub due_at: u64,
     pub created_at: u64,
     pub fired_at: u64,
+    /// 重复规则（七段 cron）；空 = 一次性，到 due_at 发一次就结束
+    pub repeat_cron: String,
 }
 
 /// 各查询共用的列顺序；`read_row` 必须与它一致
-const COLUMNS: &str = "id, scope, target, created_by, content, due_at, created_at, fired_at";
+const COLUMNS: &str =
+    "id, scope, target, created_by, content, due_at, created_at, fired_at, repeat_cron";
 
 fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReminderRow> {
     Ok(ReminderRow {
@@ -37,6 +40,7 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReminderRow> {
         due_at: row.get(5)?,
         created_at: row.get(6)?,
         fired_at: row.get(7)?,
+        repeat_cron: row.get(8)?,
     })
 }
 
@@ -49,18 +53,21 @@ impl Db {
         created_by: u64,
         content: &str,
         due_at: u64,
+        repeat_cron: &str,
     ) -> Result<i64, DbError> {
         self.with_conn(|conn| {
             conn.execute(
-                "INSERT INTO reminder (scope, target, created_by, content, due_at, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO reminder
+                 (scope, target, created_by, content, due_at, created_at, repeat_cron)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 rusqlite::params![
                     scope.as_str(),
                     target,
                     created_by,
                     content,
                     due_at,
-                    crate::util::now_secs()
+                    crate::util::now_secs(),
+                    repeat_cron
                 ],
             )?;
             Ok(conn.last_insert_rowid())
@@ -122,6 +129,17 @@ impl Db {
         })
     }
 
+    /// 重复提醒触发后推进到下一次（不结束这一条）
+    pub(crate) fn reschedule_reminder(&self, id: i64, due_at: u64) -> Result<bool, DbError> {
+        self.with_conn(|conn| {
+            let changed = conn.execute(
+                "UPDATE reminder SET due_at = ?1 WHERE id = ?2 AND fired_at = 0",
+                rusqlite::params![due_at, id],
+            )?;
+            Ok(changed > 0)
+        })
+    }
+
     /// 取消某个会话所有未到点的提醒；返回条数
     pub(crate) fn clear_reminders(&self, scope: Scope, target: u64) -> Result<usize, DbError> {
         self.with_conn(|conn| {
@@ -151,6 +169,14 @@ impl Db {
     }
 }
 
+/// 老库补列：`CREATE TABLE IF NOT EXISTS` 不会给已存在的表加列
+///
+/// 忽略错误是有意的（列已存在时 ALTER 会失败），与 `mind/archive` 同一做法：
+/// 这里只需要"尽力补齐"，失败不会让状态库不可用。
+pub(super) fn migrate(conn: &rusqlite::Connection) {
+    let _ = conn.execute_batch("ALTER TABLE reminder ADD COLUMN repeat_cron TEXT NOT NULL DEFAULT ''");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,8 +189,10 @@ mod tests {
     fn add_list_and_clear_are_scoped() {
         let db = memory_db();
         let now = 1_000_000;
-        db.add_reminder(Scope::Private, 7, 7, "喝水", now + 60).expect("写入");
-        db.add_reminder(Scope::Group, 7, 9, "开会", now + 120).expect("写入");
+        db.add_reminder(Scope::Private, 7, 7, "喝水", now + 60, "")
+            .expect("写入");
+        db.add_reminder(Scope::Group, 7, 9, "开会", now + 120, "")
+            .expect("写入");
 
         // 同一个数字在私聊与群聊里是两个会话：互相不可见
         assert_eq!(db.pending_reminders(Scope::Private, 7).expect("读").len(), 1);
@@ -181,8 +209,11 @@ mod tests {
     fn due_only_returns_reached_and_finish_is_idempotent() {
         let db = memory_db();
         let now = 1_000_000;
-        let early = db.add_reminder(Scope::Private, 1, 1, "早", now - 10).expect("写入");
-        db.add_reminder(Scope::Private, 1, 1, "晚", now + 600).expect("写入");
+        let early = db
+            .add_reminder(Scope::Private, 1, 1, "早", now - 10, "")
+            .expect("写入");
+        db.add_reminder(Scope::Private, 1, 1, "晚", now + 600, "")
+            .expect("写入");
 
         let due = db.due_reminders(now).expect("读");
         assert_eq!(due.len(), 1);
@@ -200,8 +231,10 @@ mod tests {
     fn pending_list_is_ordered_by_due_time() {
         let db = memory_db();
         let now = 1_000_000;
-        db.add_reminder(Scope::Private, 3, 3, "第二", now + 200).expect("写入");
-        db.add_reminder(Scope::Private, 3, 3, "第一", now + 100).expect("写入");
+        db.add_reminder(Scope::Private, 3, 3, "第二", now + 200, "")
+            .expect("写入");
+        db.add_reminder(Scope::Private, 3, 3, "第一", now + 100, "")
+            .expect("写入");
 
         let rows = db.pending_reminders(Scope::Private, 3).expect("读");
         let titles: Vec<&str> = rows.iter().map(|row| row.content.as_str()).collect();
