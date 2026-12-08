@@ -25,7 +25,8 @@ use crate::working_memory;
 use crate::social_battery;
 use crate::voice;
 use crate::{
-    activity, gate_read, mind, personal_tasks, read_shared_state, sender, with_shared_state,
+    activity, gate_read, mind, personal_tasks, read_shared_state, reminder, sender,
+    with_shared_state,
 };
 
 /// 上次主动消息检查时间
@@ -265,6 +266,10 @@ fn run_periodic_maintenance() {
 
     // 推进到期事项：等待超时不会被虚构为完成，只转为需要决定下一步。
     personal_tasks::review_due_tasks();
+
+    // 用户委托的提醒：到点投递（会话已关闭则跳过，见 reminder::fire_due）。
+    // 放在维护线程上：这里已经是后台线程，扫描 + 发送都不碰 1ms 主循环。
+    reminder::fire_due();
 
     // 愿望期限：到期目标的期限变成她自己的"想起"（意图堆）
     if config::get().humanity.wish_enabled {

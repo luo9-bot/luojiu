@@ -164,6 +164,14 @@ pub(crate) fn handle_group_msg(
             crate::sender::send_msg(group_id, user_id, &reply);
             return;
         }
+
+        // 提醒在群里也是管理命令：与其它群控制一致，只认管理员
+        if let Some(reply) =
+            crate::reminder::handle_command(crate::db::Scope::Group, group_id, user_id, trimmed)
+        {
+            crate::sender::send_msg(group_id, user_id, &reply);
+            return;
+        }
     }
 
     // ── 群组未激活则不处理 ──
@@ -384,6 +392,13 @@ pub(crate) fn handle_private_msg(
 // ── 控制命令 ────────────────────────────────────────────────────
 
 pub(crate) fn handle_control_command(user_id: u64, msg: &str) -> Option<String> {
+    // 提醒是私聊里人人可用的委托（群聊里只认管理员，见 handle_group_msg）
+    if let Some(reply) =
+        crate::reminder::handle_command(crate::db::Scope::Private, user_id, user_id, msg)
+    {
+        return Some(reply);
+    }
+
     match msg {
         "开!" | "开启对话" => {
             if !crate::toggle_private_chat(crate::db::Actor::Command, user_id, true) {

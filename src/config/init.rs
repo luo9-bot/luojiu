@@ -85,6 +85,7 @@ pub(crate) fn logs_dir() -> PathBuf {
 fn fallback_config() -> Config {
     Config {
         search: Default::default(),
+        reminder: ReminderConfig::default(),
         api_key: String::new(),
         base_url: "https://api.deepseek.com".into(),
         model: "deepseek-chat".into(),

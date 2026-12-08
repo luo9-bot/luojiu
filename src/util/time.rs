@@ -206,12 +206,69 @@ pub(crate) fn monday_of_week_str_at(secs: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// (年, 月, 日) → 东八区"日序号"（自 epoch 起的天数）
+///
+/// `epoch_days_to_ymd` 的逆运算。提醒这类"用户写死一个日期"的入口需要它：
+/// 手写 `now + 8h` 再反推日期，正是模块文档里记录过的那类偏移错误。
+pub(crate) fn ymd_to_day_index(year: u64, month: u32, day: u32) -> u64 {
+    let mut days: u64 = 0;
+    for y in 1970..year {
+        days += if is_leap_year(y) { 366 } else { 365 };
+    }
+    const MONTH_DAYS: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    for m in 1..month {
+        days += u64::from(MONTH_DAYS[(m - 1) as usize]);
+        if m == 2 && is_leap_year(year) {
+            days += 1;
+        }
+    }
+    days + u64::from(day.saturating_sub(1))
+}
+
+/// 东八区第 `day_index` 天的 HH:MM 对应的 unix 时间戳
+pub(crate) fn cst_time_on_day(day_index: u64, hour: u32, minute: u32) -> u64 {
+    let local = day_index * SECS_PER_DAY as u64
+        + u64::from(hour) * 3_600
+        + u64::from(minute) * 60;
+    local.saturating_sub(CST_OFFSET_SECS as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// 2026-01-01 00:00:00 UTC+8 == 2025-12-31 16:00:00 UTC
     const CST_NEW_YEAR_2026: u64 = 1_767_196_800;
+
+    /// 反解必须与正解对上：这是"用户写 12-25 变成时间戳"的地基
+    #[test]
+    fn ymd_and_day_index_are_inverse() {
+        assert_eq!(ymd_to_day_index(2026, 1, 1), day_index_cst(CST_NEW_YEAR_2026));
+        assert_eq!(
+            cst_time_on_day(ymd_to_day_index(2026, 1, 1), 0, 0),
+            CST_NEW_YEAR_2026
+        );
+        assert_eq!(
+            cst_time_on_day(ymd_to_day_index(2026, 1, 1), 9, 30),
+            CST_NEW_YEAR_2026 + 9 * 3_600 + 1_800
+        );
+
+        // 闰日：日序号连续，日期不跳
+        let leap = cst_time_on_day(ymd_to_day_index(2024, 2, 29), 12, 0);
+        assert_eq!(ts_to_ymd_cst(leap), (2024, 2, 29));
+        assert_eq!(hh_mm(leap), "12:00");
+        assert_eq!(ymd_to_day_index(2024, 3, 1), ymd_to_day_index(2024, 2, 29) + 1);
+
+        // 整年长度：平年 365、闰年 366
+        assert_eq!(
+            ymd_to_day_index(2027, 1, 1) - ymd_to_day_index(2026, 1, 1),
+            365
+        );
+        assert_eq!(
+            ymd_to_day_index(2025, 1, 1) - ymd_to_day_index(2024, 1, 1),
+            366
+        );
+    }
 
     #[test]
     fn cst_day_boundary_is_exact() {

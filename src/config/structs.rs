@@ -36,6 +36,9 @@ pub(crate) struct Config {
     /// 结果只作转述感官、永不进入她的记忆（方案书：搜索给她知识，不给她记忆）
     #[serde(default)]
     pub search: SearchConfig,
+    /// 提醒：用户委托的一次性到点提醒（`提醒我:`）
+    #[serde(default)]
+    pub reminder: ReminderConfig,
     #[serde(default)]
     pub embedding: EmbeddingConfig,
     #[serde(default)]
@@ -239,6 +242,28 @@ pub(crate) struct SearchConfig {
     pub api_url: String,
     #[serde(default)]
     pub api_key: String,
+}
+
+/// 提醒配置
+///
+/// 提醒是用户的委托，不是她的行为：关掉等于这个命令不存在
+/// （"提醒我…"回到普通对话，而不是得到一句功能说明）。
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub(crate) struct ReminderConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// 每个会话最多攒几条未到点的提醒
+    #[serde(default = "default_reminder_max_pending")]
+    pub max_pending: usize,
+}
+
+impl Default for ReminderConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_pending: default_reminder_max_pending(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -890,6 +915,9 @@ fn default_affinity_threshold() -> f32 {
 }
 fn default_true() -> bool {
     true
+}
+fn default_reminder_max_pending() -> usize {
+    5
 }
 fn default_quiet_start() -> u32 {
     23

@@ -42,6 +42,7 @@ pub(crate) mod person_info;
 pub(crate) mod personal_tasks;
 pub(crate) mod prompt;
 pub(crate) mod quota;
+pub(crate) mod reminder;
 pub(crate) mod reply_effect;
 pub(crate) mod runtime;
 pub(crate) mod schedule;

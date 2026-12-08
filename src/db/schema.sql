@@ -118,3 +118,19 @@ CREATE TABLE IF NOT EXISTS turn_shadow (
     detail           TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_turn_shadow_ts ON turn_shadow(ts);
+
+-- 用户委托的一次性提醒：用户写下"到点叫我一声"，到点由维护线程投递。
+-- 与 mind/wake（她自己的想起）分开存：那是她的意图，这是用户的委托；
+-- 也不进她的记忆与意识流，避免她事后把"我提醒过你"当成自己的经历。
+CREATE TABLE IF NOT EXISTS reminder (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope      TEXT    NOT NULL,          -- 'private' | 'group'
+    target     INTEGER NOT NULL,          -- user_id 或 group_id
+    created_by INTEGER NOT NULL,          -- 谁写的这条委托
+    content    TEXT    NOT NULL,
+    due_at     INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    fired_at   INTEGER NOT NULL DEFAULT 0  -- 0 = 还没到点
+);
+CREATE INDEX IF NOT EXISTS idx_reminder_due ON reminder(fired_at, due_at);
+CREATE INDEX IF NOT EXISTS idx_reminder_target ON reminder(scope, target, fired_at);

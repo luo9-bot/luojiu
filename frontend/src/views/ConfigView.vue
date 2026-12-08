@@ -206,6 +206,12 @@ const sections = [
       { key: 'search.api_key', label: '搜索 API 密钥', type: 'string' },
     ]
   },
+  { id: 'reminder', label: '提醒', color: 'var(--warning)',
+    fields: [
+      { key: 'reminder.enabled', label: '启用「提醒我」', type: 'bool' },
+      { key: 'reminder.max_pending', label: '每会话最多提醒条数', type: 'number' },
+    ]
+  },
   { id: 'embedding', label: '向量嵌入', color: 'var(--success)',
     fields: [
       { key: 'embedding.api_key', label: 'API 密钥', type: 'string' },

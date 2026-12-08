@@ -1,0 +1,399 @@
+//! 提醒我：用户委托的一次性到点提醒
+//!
+//! 与 `mind/wake`（她自己留下的想起）是两件事：想起说不说是她自己的事，
+//! 提醒是**用户的委托**——到点必须送达，因此不经过 LLM、不进意识流、不进记忆。
+//! 也不与 `personal_tasks`（她答应过的事）混用：那是她的承诺台账，
+//! 这里是用户写下的、有确切时刻的委托；两者的投递时机与责任人不同。
+//!
+//! 分工：
+//! - 命令解析与一次 INSERT 在消息路径上（与 `开启对话` 同级）；
+//! - 到点扫描在 `maintenance` 的后台线程里，误差 ≤ 检查间隔（默认 60s）；
+//! - 投递走 `sender::safe_send_quiet`（自己开线程发送）。
+//!
+//! 行尾：LF。
+
+use tracing::{debug, info, warn};
+
+use crate::db::{self, Scope};
+use crate::util;
+
+/// 命令前缀：半角与全角冒号都认，手机输入法两种都会打出来
+const CREATE_PREFIXES: [&str; 2] = ["提醒我:", "提醒我："];
+
+/// `我的提醒` 一次最多列几条：提醒不是清单，列一屏足够
+const LIST_LIMIT: usize = 10;
+
+/// 管理台台账一次最多返回几条（未到点 + 最近投递各一份）
+const SNAPSHOT_LIMIT: usize = 100;
+
+/// 相对时间最远一年：再远的"提醒"更像日程，属于 `schedule/`
+const MAX_RELATIVE_SECS: u64 = 366 * 86_400;
+
+const USAGE: &str = "用法：提醒我:<时间> <内容>\n\
+时间可以写：+30m / +2h / 21:30 / 12-25 09:00 / 2026-12-31 23:59\n\
+例：提醒我:+30m 喝水";
+
+/// 命令入口；不是提醒命令时返回 `None`，让消息继续走原有路径
+pub(crate) fn handle_command(
+    scope: Scope,
+    target: u64,
+    user_id: u64,
+    msg: &str,
+) -> Option<String> {
+    // 关掉就是没有这个命令：让"提醒我…"回到普通对话，而不是回一句功能说明
+    if !crate::config::get().reminder.enabled {
+        return None;
+    }
+    let trimmed = msg.trim();
+    match trimmed {
+        "我的提醒" => Some(list(scope, target)),
+        "取消提醒" => Some(clear(scope, target)),
+        _ => {
+            let body = CREATE_PREFIXES
+                .iter()
+                .find_map(|prefix| trimmed.strip_prefix(prefix))?;
+            Some(create(scope, target, user_id, body.trim()))
+        }
+    }
+}
+
+/// `提醒我:<时间> <内容>`
+fn create(scope: Scope, target: u64, user_id: u64, body: &str) -> String {
+    let mut parts = body.splitn(2, char::is_whitespace);
+    let when = parts.next().unwrap_or_default();
+    let what = parts.next().unwrap_or_default().trim();
+    if when.is_empty() || what.is_empty() {
+        return USAGE.to_string();
+    }
+
+    let now = util::now_secs();
+    let due_at = match parse_due(when, now) {
+        Ok(due) if due > now => due,
+        Ok(_) => return "这个时间已经过去了，再给我一个以后的时刻吧。".to_string(),
+        Err(reason) => return reason,
+    };
+
+    let limit = crate::config::get().reminder.max_pending.max(1);
+    match db::db().pending_reminders(scope, target) {
+        Ok(rows) if rows.len() >= limit => {
+            return format!(
+                "这个会话已经攒了 {} 条提醒了，先用「取消提醒」清掉一些吧。",
+                rows.len()
+            );
+        }
+        Ok(_) => {}
+        Err(error) => {
+            warn!(%error, "reminder: 读取未到点提醒失败");
+            return "提醒列表读不出来，稍后再试一次。".to_string();
+        }
+    }
+
+    match db::db().add_reminder(scope, target, user_id, what, due_at) {
+        Ok(id) => {
+            info!(id, group = scope == Scope::Group, target, "reminder: 已记下");
+            format!("好，{}提醒你：{}", describe(due_at), what)
+        }
+        Err(error) => {
+            warn!(%error, "reminder: 写入失败");
+            "记下来的时候出了点问题，稍后再试一次。".to_string()
+        }
+    }
+}
+
+/// `我的提醒`
+fn list(scope: Scope, target: u64) -> String {
+    let rows = match db::db().pending_reminders(scope, target) {
+        Ok(rows) => rows,
+        Err(error) => {
+            warn!(%error, "reminder: 列表读取失败");
+            return "提醒列表读不出来，稍后再试一次。".to_string();
+        }
+    };
+    if rows.is_empty() {
+        return "这个会话还没有提醒。".to_string();
+    }
+    let mut lines = vec![format!("这个会话有 {} 条提醒：", rows.len())];
+    for (index, row) in rows.iter().take(LIST_LIMIT).enumerate() {
+        lines.push(format!(
+            "{}. {}  {}",
+            index + 1,
+            describe(row.due_at),
+            row.content
+        ));
+    }
+    if rows.len() > LIST_LIMIT {
+        lines.push(format!("……还有 {} 条", rows.len() - LIST_LIMIT));
+    }
+    lines.join("\n")
+}
+
+/// `取消提醒`：取消本会话全部未到点的提醒
+///
+/// 不做按序号取消：序号会随插入与投递漂移，在群里容易取消错人的事。
+/// 要精确取消时走管理台台账（有稳定 id）。
+fn clear(scope: Scope, target: u64) -> String {
+    match db::db().clear_reminders(scope, target) {
+        Ok(0) => "这个会话没有可取消的提醒。".to_string(),
+        Ok(count) => format!("已取消 {} 条提醒。", count),
+        Err(error) => {
+            warn!(%error, "reminder: 取消失败");
+            "取消的时候出了点问题，稍后再试一次。".to_string()
+        }
+    }
+}
+
+/// 维护线程调用：把到点的提醒发出去
+///
+/// 会话已关闭（`停!`）时不投递：提醒是给用户的，但用户明确关掉对话后
+/// 再突然发消息，会盖过那次"停"的意图。跳过也标记完成，避免反复重试。
+pub(crate) fn fire_due() {
+    let now = util::now_secs();
+    let due = match db::db().due_reminders(now) {
+        Ok(rows) => rows,
+        Err(error) => {
+            warn!(%error, "reminder: 到点扫描失败");
+            return;
+        }
+    };
+    for row in due {
+        let group = row.scope == "group";
+        let active = if group {
+            crate::gate_read(|gate| gate.is_group_active(row.target))
+        } else {
+            crate::gate_read(|gate| gate.is_private_active(row.target))
+        };
+        if active {
+            let text = format!("提醒你一下：{}", row.content);
+            let (group_id, user_id) = if group { (row.target, 0) } else { (0, row.target) };
+            crate::sender::safe_send_quiet(group_id, user_id, &text);
+            info!(id = row.id, group, target = row.target, "reminder: 已投递");
+        } else {
+            debug!(id = row.id, group, target = row.target, "reminder: 会话已关闭，跳过投递");
+        }
+        if let Err(error) = db::db().finish_reminder(row.id, now) {
+            warn!(%error, id = row.id, "reminder: 标记失败，下一轮会重试");
+        }
+    }
+}
+
+/// 管理台台账：未到点 + 最近投递过的（只读）
+pub(crate) fn snapshot() -> serde_json::Value {
+    let pending = db::db()
+        .all_pending_reminders(SNAPSHOT_LIMIT)
+        .unwrap_or_default();
+    let recent = db::db()
+        .recent_fired_reminders(SNAPSHOT_LIMIT)
+        .unwrap_or_default();
+    let view = |row: &db::ReminderRow| {
+        serde_json::json!({
+            "id": row.id,
+            "scope": row.scope,
+            "target": row.target,
+            "created_by": row.created_by,
+            "content": row.content,
+            "due_at": row.due_at,
+            "created_at": row.created_at,
+            "fired_at": row.fired_at,
+        })
+    };
+    serde_json::json!({
+        "pending": pending.iter().map(view).collect::<Vec<_>>(),
+        "recent": recent.iter().map(view).collect::<Vec<_>>(),
+        "counts": { "pending": pending.len() },
+    })
+}
+
+// ── 时间解析（纯函数） ──────────────────────────────────────────
+
+/// 把用户写的时间解析成 unix 时间戳
+///
+/// 支持的写法见 `USAGE`。全部按东八区解释，换算只经过 `util::time`
+/// 的边界函数——这里不出现任何 `8 * 3600` 之类的偏移。
+fn parse_due(raw: &str, now: u64) -> Result<u64, String> {
+    let text = raw.trim();
+    if let Some(rest) = text.strip_prefix('+') {
+        return parse_relative(rest, now);
+    }
+
+    let parts: Vec<&str> = text.split_whitespace().collect();
+    let (date_part, time_part) = match parts.as_slice() {
+        [single] if single.contains(':') => (None, Some(*single)),
+        [single] => (Some(*single), None),
+        [date, time] => (Some(*date), Some(*time)),
+        _ => return Err(USAGE.to_string()),
+    };
+    let (hour, minute) = match time_part {
+        Some(time) => parse_hh_mm(time)?,
+        None => (9, 0),
+    };
+
+    let today = util::day_index_cst(now);
+    let Some(date) = date_part else {
+        let at = util::cst_time_on_day(today, hour, minute);
+        return Ok(if at > now { at } else { at + 86_400 });
+    };
+
+    let (day_index, roll_to_next_year) = parse_date(date, now)?;
+    let mut due = util::cst_time_on_day(day_index, hour, minute);
+    if let Some((year, month, day)) = roll_to_next_year
+        && due <= now
+    {
+        due = util::cst_time_on_day(util::ymd_to_day_index(year + 1, month, day), hour, minute);
+    }
+    Ok(due)
+}
+
+/// `+30m` / `+2h` / `+3d`
+fn parse_relative(rest: &str, now: u64) -> Result<u64, String> {
+    let mut chars = rest.chars();
+    let unit = chars.next_back().ok_or_else(|| USAGE.to_string())?;
+    let value: u64 = chars
+        .as_str()
+        .parse()
+        .map_err(|_| USAGE.to_string())?;
+    if value == 0 {
+        return Err(USAGE.to_string());
+    }
+    let secs = match unit {
+        'm' | 'M' => value.checked_mul(60),
+        'h' | 'H' => value.checked_mul(3_600),
+        'd' | 'D' => value.checked_mul(86_400),
+        _ => None,
+    }
+    .ok_or_else(|| USAGE.to_string())?;
+    if secs > MAX_RELATIVE_SECS {
+        return Err("一年以内的提醒吧，太远的交给日程更合适。".to_string());
+    }
+    Ok(now + secs)
+}
+
+/// `12-25` 或 `2026-12-25`；返回日序号与"是否需要在过了之后顺延到明年"
+fn parse_date(date: &str, now: u64) -> Result<(u64, Option<(u64, u32, u32)>), String> {
+    let fields: Vec<&str> = date.split('-').collect();
+    let month_day_only = matches!(fields.as_slice(), [_, _]);
+    let (year, month, day) = match fields.as_slice() {
+        [month, day] => {
+            let (year, _, _) = util::ts_to_ymd_cst(now);
+            (year, parse_num(month)?, parse_num(day)?)
+        }
+        [year, month, day] => (parse_num(year)?, parse_num(month)?, parse_num(day)?),
+        _ => return Err(USAGE.to_string()),
+    };
+    if !(1..=12).contains(&month) {
+        return Err("月份要在 1 到 12 之间。".to_string());
+    }
+    if day < 1 || day > days_in_month(year, month as u32) {
+        return Err("这个日期不存在，检查一下月份和日子。".to_string());
+    }
+    let month = month as u32;
+    let day = day as u32;
+    let index = util::ymd_to_day_index(year, month, day);
+    // 只写月日时，"今年已经过去"就顺延到明年；跨年判断放在调用方做，
+    // 因为还要把时刻算进去（今天 23:00 在上午写，仍算今天）
+    let roll = month_day_only.then_some((year, month, day));
+    Ok((index, roll))
+}
+
+fn parse_num(text: &str) -> Result<u64, String> {
+    text.parse().map_err(|_| USAGE.to_string())
+}
+
+fn parse_hh_mm(text: &str) -> Result<(u32, u32), String> {
+    let (hour, minute) = text.split_once(':').ok_or_else(|| USAGE.to_string())?;
+    let hour: u32 = hour.parse().map_err(|_| USAGE.to_string())?;
+    let minute: u32 = minute.parse().map_err(|_| USAGE.to_string())?;
+    if hour > 23 || minute > 59 {
+        return Err("时刻要写成 0:00 到 23:59 之间。".to_string());
+    }
+    Ok((hour, minute))
+}
+
+fn days_in_month(year: u64, month: u32) -> u64 {
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ => {
+            if util::is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
+    };
+    days
+}
+
+/// 回复里给人看的时刻：`YYYY-MM-DD HH:MM`（东八区）
+fn describe(due: u64) -> String {
+    format!("{} {}", util::ts_to_date_str(due), util::hh_mm(due))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 2026-01-01 00:00:00 UTC+8
+    const NEW_YEAR_2026: u64 = 1_767_196_800;
+
+    #[test]
+    fn relative_units_are_converted() {
+        assert_eq!(parse_due("+30m", NEW_YEAR_2026), Ok(NEW_YEAR_2026 + 1_800));
+        assert_eq!(parse_due("+2h", NEW_YEAR_2026), Ok(NEW_YEAR_2026 + 7_200));
+        assert_eq!(parse_due("+3d", NEW_YEAR_2026), Ok(NEW_YEAR_2026 + 259_200));
+    }
+
+    #[test]
+    fn clock_time_rolls_to_tomorrow_when_passed() {
+        // 00:00 写 09:00 是今天；00:00 写 00:00 已过，顺延到明天
+        assert_eq!(
+            parse_due("09:00", NEW_YEAR_2026),
+            Ok(NEW_YEAR_2026 + 9 * 3_600)
+        );
+        assert_eq!(
+            parse_due("00:00", NEW_YEAR_2026),
+            Ok(NEW_YEAR_2026 + 86_400)
+        );
+    }
+
+    #[test]
+    fn month_day_without_time_defaults_to_nine() {
+        let due = parse_due("12-25", NEW_YEAR_2026).expect("合法日期");
+        assert_eq!(util::ts_to_date_str(due), "2026-12-25");
+        assert_eq!(util::hh_mm(due), "09:00");
+    }
+
+    #[test]
+    fn month_day_that_passed_rolls_to_next_year() {
+        // 2026-01-01 写 12-25 是今年；2026-12-26 写 12-25 是明年
+        let late = NEW_YEAR_2026 + 359 * 86_400;
+        let due = parse_due("12-25 09:00", late).expect("合法日期");
+        assert_eq!(util::ts_to_date_str(due), "2027-12-25");
+    }
+
+    #[test]
+    fn explicit_year_stays_in_that_year() {
+        let due = parse_due("2020-01-01 08:00", NEW_YEAR_2026).expect("合法日期");
+        assert!(due < NEW_YEAR_2026, "显式年份不该被顺延");
+        assert_eq!(util::ts_to_date_str(due), "2020-01-01");
+    }
+
+    #[test]
+    fn impossible_dates_and_garbage_are_rejected() {
+        assert!(parse_due("02-30", NEW_YEAR_2026).is_err());
+        assert!(parse_due("13-01", NEW_YEAR_2026).is_err());
+        assert!(parse_due("25:00", NEW_YEAR_2026).is_err());
+        assert!(parse_due("+0m", NEW_YEAR_2026).is_err());
+        assert!(parse_due("+2y", NEW_YEAR_2026).is_err());
+        assert!(parse_due("明年", NEW_YEAR_2026).is_err());
+        assert!(parse_due("", NEW_YEAR_2026).is_err());
+    }
+
+    /// 闰日只在该年真实存在时接受：2026 不闰，写 02-29 直接拒绝，
+    /// 而不是悄悄挪到 3 月 1 日（那会是一次没人预期的提醒）
+    #[test]
+    fn leap_day_is_accepted_only_in_leap_years() {
+        assert!(parse_due("02-29", NEW_YEAR_2026).is_err());
+        assert!(parse_due("2025-02-29 09:00", NEW_YEAR_2026).is_err());
+        assert!(parse_due("2028-02-29 09:00", NEW_YEAR_2026).is_ok());
+    }
+}

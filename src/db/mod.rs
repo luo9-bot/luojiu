@@ -20,7 +20,10 @@ use rusqlite::{Connection, OptionalExtension};
 use crate::util::MutexExt;
 
 pub(crate) mod legacy;
+mod reminder;
 mod usage;
+
+pub(crate) use reminder::ReminderRow;
 
 /// 状态行的作用域
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -22,6 +22,7 @@ fn schema_contains_every_expected_table() {
         "quota_meta",
         "person",
         "relationship",
+        "reminder",
     ] {
         let found: i64 = db
             .with_conn(|conn| {
