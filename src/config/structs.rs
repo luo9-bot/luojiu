@@ -255,6 +255,18 @@ pub(crate) struct ReminderConfig {
     /// 每个会话最多攒几条未到点的提醒
     #[serde(default = "default_reminder_max_pending")]
     pub max_pending: usize,
+    /// 最早提前多少分钟：「现在就提醒我」「每秒提醒我」在这里被拒
+    #[serde(default = "default_reminder_min_lead")]
+    pub min_lead_minutes: u64,
+    /// 同一会话两条提醒至少隔多少分钟：防止把提醒刷成消息流
+    #[serde(default = "default_reminder_min_gap")]
+    pub min_gap_minutes: u64,
+    /// 每个会话每天最多新建几条（跨零点按东八区）
+    #[serde(default = "default_reminder_daily_limit")]
+    pub daily_limit: u32,
+    /// 单条内容字数上限：超长的多半不是提醒
+    #[serde(default = "default_reminder_max_chars")]
+    pub max_chars: usize,
 }
 
 impl Default for ReminderConfig {
@@ -262,6 +274,10 @@ impl Default for ReminderConfig {
         Self {
             enabled: true,
             max_pending: default_reminder_max_pending(),
+            min_lead_minutes: default_reminder_min_lead(),
+            min_gap_minutes: default_reminder_min_gap(),
+            daily_limit: default_reminder_daily_limit(),
+            max_chars: default_reminder_max_chars(),
         }
     }
 }
@@ -918,6 +934,18 @@ fn default_true() -> bool {
 }
 fn default_reminder_max_pending() -> usize {
     5
+}
+fn default_reminder_min_lead() -> u64 {
+    1
+}
+fn default_reminder_min_gap() -> u64 {
+    10
+}
+fn default_reminder_daily_limit() -> u32 {
+    20
+}
+fn default_reminder_max_chars() -> usize {
+    200
 }
 fn default_quiet_start() -> u32 {
     23

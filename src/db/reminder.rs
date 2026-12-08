@@ -140,6 +140,43 @@ impl Db {
         })
     }
 
+    /// 按 id 取消一条未到点的提醒（管理面按 id 精确操作）
+    pub(crate) fn cancel_reminder(&self, id: i64) -> Result<bool, DbError> {
+        self.with_conn(|conn| {
+            let changed = conn.execute(
+                "DELETE FROM reminder WHERE id = ?1 AND fired_at = 0",
+                rusqlite::params![id],
+            )?;
+            Ok(changed > 0)
+        })
+    }
+
+    /// 取消全部未到点的提醒（管理台"清空"）；返回条数
+    pub(crate) fn cancel_all_pending(&self) -> Result<usize, DbError> {
+        self.with_conn(|conn| {
+            let changed = conn.execute("DELETE FROM reminder WHERE fired_at = 0", [])?;
+            Ok(changed)
+        })
+    }
+
+    /// 某个会话在 `since` 之后新建了几条（日上限用；按东八区零点算）
+    pub(crate) fn reminders_created_since(
+        &self,
+        scope: Scope,
+        target: u64,
+        since: u64,
+    ) -> Result<usize, DbError> {
+        self.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM reminder
+                 WHERE scope = ?1 AND target = ?2 AND created_at >= ?3",
+                rusqlite::params![scope.as_str(), target, since],
+                |row| row.get(0),
+            )?;
+            Ok(count as usize)
+        })
+    }
+
     /// 取消某个会话所有未到点的提醒；返回条数
     pub(crate) fn clear_reminders(&self, scope: Scope, target: u64) -> Result<usize, DbError> {
         self.with_conn(|conn| {

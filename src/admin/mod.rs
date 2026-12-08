@@ -206,7 +206,7 @@ fn route(request: &mut Request) -> Response<std::io::Cursor<Vec<u8>>> {
         Some(&"relationships") => handlers::handle_relationships(&method, &api_segs[1..]),
         Some(&"logs") => log_api::handle_logs(&method, &url),
         Some(&"commitments") => commitments_api::handle_commitments(&method),
-        Some(&"reminders") => reminder_api::handle_reminders(&method),
+        Some(&"reminders") => reminder_api::handle_reminders(&method, &api_segs[1..]),
         Some(&"version") => ok(serde_json::json!({"version": env!("CARGO_PKG_VERSION")})),
         Some(&"extensions") => handlers::handle_extensions(&method, &api_segs[1..], &body),
         _ => err(404, "not found"),

@@ -409,4 +409,8 @@ search:
 # enabled=false 等于这个命令不存在；max_pending 是每个会话最多攒几条。
 reminder:
   enabled: true
-  max_pending: 5
+  max_pending: 5                # 每个会话最多攒几条未到点
+  min_lead_minutes: 1           # 至少提前多少分钟（挡住"现在就提醒我"）
+  min_gap_minutes: 10           # 同会话两条提醒的最小间隔（挡住刷屏）
+  daily_limit: 20               # 每个会话每天最多新建几条
+  max_chars: 200                # 单条内容字数上限

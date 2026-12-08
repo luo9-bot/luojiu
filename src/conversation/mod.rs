@@ -577,6 +577,14 @@ pub(crate) fn handle_admin_command(msg: &str, user_id: u64) -> Option<String> {
         });
     }
 
+    // ── 提醒台账（管理员）：跨会话查看与精确删除 ──
+    if msg == "提醒列表" {
+        return Some(crate::reminder::admin_list());
+    }
+    if let Some(arg) = msg.strip_prefix("删除提醒:") {
+        return Some(crate::reminder::admin_cancel(arg));
+    }
+
     // ── 防注入管理命令（需要权限校验） ──
     if let Some(reply) = crate::anti_injection::handle_admin_command(user_id, msg, &config::get()) {
         return Some(reply);

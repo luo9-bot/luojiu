@@ -106,6 +106,7 @@ import RelationshipsView from './views/RelationshipsView.vue'
 import GrowthLabView from './views/GrowthLabView.vue'
 import LogsView from './views/LogsView.vue'
 import CommitmentsView from './views/CommitmentsView.vue'
+import RemindersView from './views/RemindersView.vue'
 
 const I = {
   core: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.5"/><circle cx="10" cy="10" r="3" stroke="currentColor" stroke-width="1.5"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
@@ -157,6 +158,7 @@ const tabs = [
   { id: 'analytics', name: 'Token 分析', group: '概览', icon: I.analytics, desc: 'API 用量与 Prompt 统计', comp: AnalyticsView },
   { id: 'growth-lab', name: '成长观测', group: '实验', icon: I.analytics, desc: '行为基线、门控统计与覆盖范围', comp: GrowthLabView },
   { id: 'schedule', name: '日程计划', group: '管理', icon: I.schedule, desc: '周/月计划管理', comp: ScheduleView },
+  { id: 'reminders', name: '提醒', group: '管理', icon: I.schedule, desc: '待发提醒与重复规则', comp: RemindersView },
   { id: 'config', name: '配置', group: '管理', icon: I.config, desc: 'Bot 与 AI 参数', comp: ConfigView },
   { id: 'extensions', name: '扩展中心', group: '管理', icon: I.config, desc: '内置能力、外部扩展与市场目录', comp: ExtensionsView },
   { id: 'prompts', name: 'Prompt 管理', group: '管理', icon: I.config, desc: '编辑与热加载提示词', comp: PromptsView },

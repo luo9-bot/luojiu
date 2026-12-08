@@ -30,6 +30,9 @@ const CREATE_PREFIXES: [&str; 2] = ["提醒我:", "提醒我："];
 /// `我的提醒` 一次最多列几条：提醒不是清单，列一屏足够
 const LIST_LIMIT: usize = 10;
 
+/// 管理员 `提醒列表` 一次最多列几条（全局，跨会话）
+const ADMIN_LIST_LIMIT: usize = 20;
+
 /// 管理台台账一次最多返回几条（未到点 + 最近投递各一份）
 const SNAPSHOT_LIMIT: usize = 100;
 
@@ -106,7 +109,19 @@ pub(crate) fn schedule(
     push(scope, target, user_id, content, due_at, &repeat_cron)
 }
 
-/// 两条入口共同的落库路径：过期判定、名额检查、写入、回话
+/// 两条提醒之间是否太近（纯函数，便于单测）
+///
+/// 提醒是"到点说一句话"，不是消息流：同一会话里两条提醒挨得太近，
+/// 等于把她变成定时播报器。「每秒/每毫秒提醒我」这类请求最终会落成
+/// 一堆相隔一秒的提醒，正是在这里被挡住。
+fn too_close(pending: &[u64], due_at: u64, gap_secs: u64) -> Option<u64> {
+    pending
+        .iter()
+        .copied()
+        .find(|&at| at.abs_diff(due_at) < gap_secs)
+}
+
+/// 两条入口共同的落库路径：内容、频率、名额，全部过了才写
 fn push(
     scope: Scope,
     target: u64,
@@ -115,23 +130,67 @@ fn push(
     due_at: u64,
     repeat_cron: &str,
 ) -> Result<String, String> {
-    if due_at <= util::now_secs() {
-        return Err("这个时间已经过去了，再给我一个以后的时刻吧。".to_string());
+    let cfg = &crate::config::get().reminder;
+    let now = util::now_secs();
+    let content = content.trim();
+
+    // 1) 内容：长度与滤壳。提醒会被原样存下来、之后原样说出，
+    //    因此与 plan_next / 内心独白同级处理，不通过就不入库。
+    let max_chars = cfg.max_chars.max(1);
+    if content.chars().count() > max_chars {
+        return Err(format!("提醒内容太长了（上限 {max_chars} 字），说短一点。"));
     }
-    let limit = crate::config::get().reminder.max_pending.max(1);
-    match db::db().pending_reminders(scope, target) {
-        Ok(rows) if rows.len() >= limit => {
-            return Err(format!(
-                "这个会话已经攒了 {} 条提醒了，先用「取消提醒」清掉一些吧。",
-                rows.len()
-            ));
-        }
-        Ok(_) => {}
+    if !crate::anti_injection::check_memory_entry(content).passed {
+        crate::mind::security::log_event(0, "reminder", "rejected", content);
+        return Err("这句话我没法原样存下来，换个说法吧。".to_string());
+    }
+
+    // 2) 提前量：「现在就提醒我」「每秒提醒我一次」都在这一步被拒
+    let lead = cfg.min_lead_minutes.saturating_mul(60);
+    if due_at < now.saturating_add(lead) {
+        return Err(format!(
+            "太近了：提醒至少要提前 {} 分钟；太频繁的提醒我不记。",
+            cfg.min_lead_minutes.max(1)
+        ));
+    }
+
+    // 3) 名额与间隔：同一个会话不许把提醒刷成消息流
+    let pending = match db::db().pending_reminders(scope, target) {
+        Ok(rows) => rows,
         Err(error) => {
             warn!(%error, "reminder: 读取未到点提醒失败");
             return Err("提醒列表读不出来，稍后再试一次。".to_string());
         }
+    };
+    let limit = cfg.max_pending.max(1);
+    if pending.len() >= limit {
+        return Err(format!(
+            "这个会话已经攒了 {} 条提醒了，先用「取消提醒」清掉一些吧。",
+            pending.len()
+        ));
     }
+    let gap = cfg.min_gap_minutes.saturating_mul(60);
+    let due_list: Vec<u64> = pending.iter().map(|row| row.due_at).collect();
+    if let Some(conflict) = too_close(&due_list, due_at, gap) {
+        return Err(format!(
+            "离「{}」那条太近了：同一个会话的提醒至少隔 {} 分钟。",
+            describe(conflict),
+            cfg.min_gap_minutes.max(1)
+        ));
+    }
+
+    // 4) 日上限：慢慢刷也不行（跨零点按东八区）
+    let day_start = util::cst_time_on_day(util::day_index_cst(now), 0, 0);
+    match db::db().reminders_created_since(scope, target, day_start) {
+        Ok(count) if count >= cfg.daily_limit as usize => {
+            return Err(format!(
+                "今天这个会话已经记了 {count} 条提醒了，明天再来吧。"
+            ));
+        }
+        Ok(_) => {}
+        Err(error) => warn!(%error, "reminder: 读取今日条数失败"),
+    }
+
     match db::db().add_reminder(scope, target, user_id, content, due_at, repeat_cron) {
         Ok(id) => {
             info!(id, group = scope == Scope::Group, target, "reminder: 已记下");
@@ -164,17 +223,12 @@ fn list(scope: Scope, target: u64) -> String {
     }
     let mut lines = vec![format!("这个会话有 {} 条提醒：", rows.len())];
     for (index, row) in rows.iter().take(LIST_LIMIT).enumerate() {
-        let repeat = cron::repeat_of(&row.repeat_cron);
-        let tag = if repeat == cron::Repeat::None {
-            String::new()
-        } else {
-            format!("（{}）", repeat.label())
-        };
         lines.push(format!(
-            "{}. {}  {}{tag}",
+            "{}. {}  {}{}",
             index + 1,
             describe(row.due_at),
-            row.content
+            row.content,
+            repeat_tag(&row.repeat_cron)
         ));
     }
     if rows.len() > LIST_LIMIT {
@@ -194,6 +248,87 @@ fn clear(scope: Scope, target: u64) -> String {
         Err(error) => {
             warn!(%error, "reminder: 取消失败");
             "取消的时候出了点问题，稍后再试一次。".to_string()
+        }
+    }
+}
+
+/// 回复里的「（每天）」后缀；一次性不加
+fn repeat_tag(expr: &str) -> String {
+    let repeat = cron::repeat_of(expr);
+    if repeat == cron::Repeat::None {
+        String::new()
+    } else {
+        format!("（{}）", repeat.label())
+    }
+}
+
+// ── 管理面：管理员命令与 WebUI 共用 ─────────────────────────────
+
+/// 管理员命令 `提醒列表`：所有会话未到点的提醒（带稳定 id，便于精确删除）
+pub(crate) fn admin_list() -> String {
+    let rows = match db::db().all_pending_reminders(ADMIN_LIST_LIMIT) {
+        Ok(rows) => rows,
+        Err(error) => {
+            warn!(%error, "reminder: 管理台读取失败");
+            return "提醒列表读不出来，稍后再试一次。".to_string();
+        }
+    };
+    if rows.is_empty() {
+        return "现在没有任何待发的提醒。".to_string();
+    }
+    let mut lines = vec![format!("待发提醒 {} 条：", rows.len())];
+    for row in &rows {
+        lines.push(format!(
+            "#{} [{} {}] {}  {}{}",
+            row.id,
+            if row.scope == "group" { "群" } else { "私聊" },
+            row.target,
+            describe(row.due_at),
+            row.content,
+            repeat_tag(&row.repeat_cron)
+        ));
+    }
+    lines.push("删除一条：删除提醒:<编号>".to_string());
+    lines.join("\n")
+}
+
+/// 管理员命令 `删除提醒:<编号>`
+pub(crate) fn admin_cancel(arg: &str) -> String {
+    let Ok(id) = arg.trim().parse::<i64>() else {
+        return "用法：删除提醒:<编号>（编号在「提醒列表」里）".to_string();
+    };
+    match cancel_by_id(id) {
+        Ok(true) => format!("已删除提醒 #{id}"),
+        Ok(false) => format!("没有待发的提醒 #{id}"),
+        Err(reason) => reason,
+    }
+}
+
+/// 管理面：按 id 删一条未到点的提醒（命令与 WebUI 共用）
+pub(crate) fn cancel_by_id(id: i64) -> Result<bool, String> {
+    match db::db().cancel_reminder(id) {
+        Ok(true) => {
+            info!(id, "reminder: 管理员删除");
+            Ok(true)
+        }
+        Ok(false) => Ok(false),
+        Err(error) => {
+            warn!(%error, id, "reminder: 删除失败");
+            Err("删除失败了，稍后再试。".to_string())
+        }
+    }
+}
+
+/// 管理台「清空未到点」：返回取消条数
+pub(crate) fn admin_clear() -> usize {
+    match db::db().cancel_all_pending() {
+        Ok(count) => {
+            info!(count, "reminder: 管理台清空");
+            count
+        }
+        Err(error) => {
+            warn!(%error, "reminder: 清空失败");
+            0
         }
     }
 }
@@ -475,5 +610,27 @@ mod tests {
         assert!(parse_due("02-29", NEW_YEAR_2026).is_err());
         assert!(parse_due("2025-02-29 09:00", NEW_YEAR_2026).is_err());
         assert!(parse_due("2028-02-29 09:00", NEW_YEAR_2026).is_ok());
+    }
+}
+
+/// 频率防护的纯函数：不需要配置与状态库就能验证边界
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    #[test]
+    fn reminders_that_are_too_close_are_rejected() {
+        let gap = 10 * 60;
+        // 差 9 分 59 秒：太近
+        assert_eq!(too_close(&[10_000], 10_000 + 599, gap), Some(10_000));
+        // 早于已有提醒同样算近
+        assert_eq!(too_close(&[10_000], 10_000 - 599, gap), Some(10_000));
+        // 差整整 10 分钟：允许（边界以外）
+        assert_eq!(too_close(&[10_000], 10_000 + 600, gap), None);
+    }
+
+    #[test]
+    fn too_close_ignores_empty_pending() {
+        assert_eq!(too_close(&[], 1_000, 600), None);
     }
 }

@@ -210,6 +210,10 @@ const sections = [
     fields: [
       { key: 'reminder.enabled', label: '启用「提醒我」', type: 'bool' },
       { key: 'reminder.max_pending', label: '每会话最多提醒条数', type: 'number' },
+      { key: 'reminder.min_lead_minutes', label: '最少提前(分钟)', type: 'number' },
+      { key: 'reminder.min_gap_minutes', label: '两条提醒最小间隔(分钟)', type: 'number' },
+      { key: 'reminder.daily_limit', label: '每会话每日上限', type: 'number' },
+      { key: 'reminder.max_chars', label: '内容字数上限', type: 'number' },
     ]
   },
   { id: 'embedding', label: '向量嵌入', color: 'var(--success)',
