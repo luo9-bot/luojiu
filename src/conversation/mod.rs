@@ -242,7 +242,7 @@ pub(crate) fn handle_group_msg(
     // ── 表情包自动注册（仅表情包，非普通图片）──
     if trimmed.contains("[CQ:image,") {
         let trimmed_cpy = trimmed.to_string();
-        std::thread::spawn(move || {
+        crate::logging::spawn(move || {
             crate::sticker::register_from_cq(&trimmed_cpy);
         });
     }
@@ -379,7 +379,7 @@ pub(crate) fn handle_private_msg(
         // 表情包自动注册（同群聊逻辑）
         if trimmed.contains("[CQ:image,") {
             let trimmed_cpy = trimmed.to_string();
-            std::thread::spawn(move || {
+            crate::logging::spawn(move || {
                 crate::sticker::register_from_cq(&trimmed_cpy);
             });
         }

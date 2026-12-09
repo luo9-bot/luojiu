@@ -78,7 +78,7 @@ pub(crate) fn record(
     // 异步持久化（不阻塞调用方）
     let snapshot: VecDeque<OpsLogEntry> = log.clone();
     drop(guard);
-    std::thread::spawn(move || {
+    crate::logging::spawn(move || {
         save_to_disk(&snapshot);
     });
     debug!(operation, user_id, group_id, "ops_log: recorded");

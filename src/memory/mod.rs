@@ -121,7 +121,7 @@ fn search_memories_inner(
             .iter()
             .map(|&i| documents[i].1.clone())
             .collect();
-        std::thread::spawn(move || {
+        crate::logging::spawn(move || {
             let doc_embeddings = embedding::embed_batch(&missing_texts);
             for (text, emb_opt) in missing_texts.into_iter().zip(doc_embeddings) {
                 if let Some(emb) = emb_opt {
@@ -136,7 +136,7 @@ fn search_memories_inner(
         && crate::config::get().embedding.enabled()
     {
         let query_owned = query.to_string();
-        std::thread::spawn(move || {
+        crate::logging::spawn(move || {
             retrieval::vector::generate_query_embedding(&query_owned);
         });
     }

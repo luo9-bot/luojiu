@@ -1,0 +1,77 @@
+# 逐文件源码索引
+
+下面列出当前工作树中 `src/` 的 151 个 Rust 生产文件、`frontend/src/` 的 26 个 Vue 视图和基础文件（测试函数不纳入说明）。体量变化时以 `rg --files` 为准；先按目录阅读，再用 `rg` 反查调用关系。
+
+## 根与基础
+
+| 文件 | 阅读重点 |
+| --- | --- |
+| `src/lib.rs` | `plugin_main`、全局锁、队列、门禁、Bus 消费 |
+| `src/maintenance.rs` | 周期维护：调度器只判定投递，作业在后台线程（计划生成、记忆审查、心灵 tick、清理） |
+| `build.rs`（仓库根目录） | 前端过期检测、npm 构建、嵌入触发 |
+| `src/circadian.rs` | 昼夜节律连续函数 |
+| `src/social_battery.rs` | 电量消耗、恢复、倦怠 |
+| `src/tracking.rs` | API 调用/Token 追踪辅助 |
+
+## 消息与体验
+
+| 目录 | 文件 |
+| --- | --- |
+| `conversation` | `mod.rs` 路由和命令；`handler.rs` 批次处理；`batch.rs` 过期分发；`attention.rs` 注意力；`perception.rs` 感知；`turn.rs` 单轮形状；`interruption.rs` 打断 |
+| `voice` | `mod.rs` 语音合一、上下文注入、模型输出解析和回神结果；`tools.rs` 工具 schema 与执行；`digest.rs` 睡前整理层（日记/人物/愿望工具） |
+| `working_memory` | `mod.rs` 类型出口；`operations.rs` 群短期消息 CRUD、窗口和归档 |
+| `conversation_end` | 告别/确认词预筛和工具判断 |
+| `activity` | `mod.rs` 活动类型、阶段、进度和 Bot 消息推进 |
+| `emotion` | `mod.rs` 导出；`state.rs` 状态/衰减/持久化；`detect.rs` AI 情绪分析 |
+| `crisis` | `mod.rs` 关键词 + AI 危机等级与更新 |
+
+## AI 与 Prompt
+
+| 目录 | 文件 |
+| --- | --- |
+| `ai` | `client.rs` HTTP；`provider.rs` OpenAI 兼容业务；`types.rs` 请求/响应/工具类型；`tool_loop.rs` 多轮工具；`tools.rs` 计划/记忆工具；`error.rs` 错误与沉默；`guard.rs` 泄漏/回声检查；`shadow.rs` 影子统计；`mod.rs` 出口 |
+| `prompt` | `manager.rs` 模板加载/热重载；`renderer.rs` 变量替换；`mod.rs` 出口 |
+| `learner` | `store.rs` 表达/黑话数据；`extract.rs` 对话提取与学习门槛；`mod.rs` 选择逻辑出口 |
+
+## 记忆、数据与心灵
+
+| 目录 | 文件 |
+| --- | --- |
+| `memory` | `mod.rs` 初始化/公共检索；`store.rs` 文件存储；`operations.rs` 业务操作；`extract.rs` 提取；`review.rs` 复习；`embedding.rs` embedding；`vector_store.rs` 向量；`graph.rs` 图谱；`cognitive_biases.rs` 偏差；`unpredictability.rs` 遗忘/联想；`ops_log.rs` 日志；`retrieval/{mod,bm25,vector,fusion,threshold,forgetting,posterior_graph,eval}.rs` 检索流水线 |
+| `mind` | `mod.rs` 组合出口；`stream.rs` 意识流；`sensation.rs` 感官；`wake.rs` 回神/睡前整理；`diary.rs` 日记；`persons.rs` 人物档案；`recall.rs` 联想；`social/mod.rs` 社会世界模型（`score.rs` 门控打分、`tests.rs` 单测）；`security.rs` 滤壳审计；`wish.rs` 愿望；`foraging.rs` 信息觅食；`style.rs` 风格；`self_model.rs` 自我认识；`archive.rs` 行为档案 |
+| `person_info` | `mod.rs` 事实提取；`store.rs` 档案存取；`relationship.rs` 关系维度与事件 |
+| `archive` | `mod.rs` 工作记忆和长期记忆归档 |
+| `db` | `schema.sql` 表/索引；`mod.rs` SQLite 访问、迁移、审计、快照；`usage.rs` API 用量；`legacy.rs` 旧 JSON 迁移 |
+
+## 安全、发送与辅助
+
+| 目录 | 文件 |
+| --- | --- |
+| `anti_injection` | `mod.rs` 管线；`unicode.rs` 字符；`normalize.rs` 归一化；`patterns.rs` 模式引擎；`patterns_data.rs` 词表与权重；`structure.rs` 结构；`semantic.rs` 语义；`scorer.rs` 评分；`decision.rs` 决策；`sandbox.rs` 灰区；`behavior.rs` 信誉；`memory_guard.rs` 记忆/内心保护 |
+| `sender` | `mod.rs` 出口；`send.rs` 发送；`segments.rs` 分段清理；`timing.rs` 延迟 |
+| `sticker` | `mod.rs` 发送/VLM；`manager.rs` 注册、选择、维护；`vlm.rs` 内容过滤/描述/网格合图；`store.rs` 存储 |
+| `vision` | `mod.rs` 图片 CQ/URL 解析 |
+| `emoji` | `mod.rs` emoji 识别、移除和纯 emoji 判断 |
+| `quota` | `mod.rs` 出口；`store.rs` 配额存储；`segment.rs` 时段；`interest.rs` 兴趣 |
+| `schedule` | `mod.rs` 出口；`store.rs` 日/周/月计划和目标 |
+| `personal_tasks` | `mod.rs` 个人任务提取、到期复查、提醒 |
+| `cron` | `mod.rs` 任务事件与回复中 cron 解析 |
+| `util` | `fs.rs` 原子文件；`json.rs` JSON；`http.rs` HTTP；`regex.rs` 正则；`sync.rs` 锁恢复；`text.rs` 文本；`time.rs` 时间；`mod.rs` 出口 |
+
+## 状态、运行时与管理台
+
+| 目录 | 文件 |
+| --- | --- |
+| `state` | `shared.rs` 跨线程状态；`local.rs` 本地状态；`mod.rs` 出口 |
+| `runtime` | `mod.rs` 出口；`reply_dedup.rs` 回复去重 |
+| `config` | `structs.rs` 全部配置类型；`init.rs` 初始化；`access.rs` 读写/热重载；`mod.rs` 出口 |
+| `reply_effect` | `mod.rs` 观察入口；`scoring.rs` ASI/窗口/Judge；`store.rs` 效果存储 |
+| `admin` | `mod.rs` tiny_http 路由/认证；`handlers.rs` 业务 API；`config_api.rs` 配置读写；`emotion_api.rs` 情绪 API；`backup.rs` 备份/恢复；`ui.rs` 嵌入 HTML |
+
+## 前端文件
+
+`frontend/src/main.js`、`api.js`、`App.vue` 是基础；`vite.config.js` 和 `build-rs.js` 控制前端构建/嵌入；`index.html` 是开发入口；`views/` 的 26 个视图分别对应管理台页面：`DashboardView`、`AnalyticsView`、`ConfigView`、`ConversationsView`、`QuotaView`、`StickerView`、`UserMemory`、`WorkingMemory`、`MemoryOpsLog`、`EmotionView`、`HumanityView`、`RelationshipsView`、`MindView`、`MindMemoryView`、`StreamView`、`SocialView`、`SecurityView`、`ArchiveView`、`BackupsView`、`BlocklistView`、`AntiInjectionView`、`ScheduleView`、`CoreView`、`ExtensionsView`、`GrowthLabView`、`PromptsView`。
+
+## 默认资源
+
+`defaults/` 中的 `core_rules`、`voice`、`memory_*`、`emotion_analyze`、`crisis_ai_detect`、`post_analyze`、`reply_effect_judge`、`learn_style`、`daily/weekly/monthly_plan`、`task_progress`、`vision_describe`、`sticker_content_filtration` 是生产 Prompt；`defaults/legacy/` 仅供迁移/对照，修改前先确认调用方仍引用。

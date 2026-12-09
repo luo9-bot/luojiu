@@ -150,7 +150,7 @@ impl SharedState {
                 // 实际上我们需要返回 prompt 让调用方在锁外处理
                 // 但由于 push_history 的签名限制，我们改为异步处理
                 let prompt_clone = final_prompt.clone();
-                std::thread::spawn(move || {
+                crate::logging::spawn(move || {
                     let compressed = crate::ai::analyze(
                         &crate::prompt::PromptManager::get().raw("history_attention"),
                         &prompt_clone,

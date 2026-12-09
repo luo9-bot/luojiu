@@ -43,7 +43,7 @@ fn queue_embedding(content: &str) {
     if queue.len() >= EMBED_BATCH_SIZE {
         let batch = std::mem::take(queue);
         drop(guard);
-        std::thread::spawn(move || {
+        crate::logging::spawn(move || {
             flush_embed_batch(batch);
         });
     }

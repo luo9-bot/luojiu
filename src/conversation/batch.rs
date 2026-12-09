@@ -14,7 +14,6 @@
 //! 决定：说完了才取，取出来就立刻送走。
 
 use std::collections::HashMap;
-use std::thread;
 
 use tracing::{info, warn};
 
@@ -78,7 +77,7 @@ pub(crate) fn process_expired_batches() {
 
     // 处理私聊批次 (独立线程，不阻塞主循环)
     private_batches.into_iter().for_each(|(user_id, messages)| {
-        thread::spawn(move || {
+        crate::logging::spawn(move || {
             process_message(user_id, &messages);
         });
     });

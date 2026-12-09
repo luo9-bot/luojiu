@@ -71,7 +71,7 @@ pub(crate) fn handle_logs(method: &Method, url: &str) -> Response<std::io::Curso
         .and_then(|p| p.file_name())
         .map(|n| n.to_string_lossy().into_owned());
 
-    let (entries, truncated) = match path {
+    let (entries, has_more) = match path {
         Some(path) => {
             let lines = params
                 .get("lines")
@@ -81,11 +81,13 @@ pub(crate) fn handle_logs(method: &Method, url: &str) -> Response<std::io::Curso
             match read_tail(&path, MAX_TAIL_BYTES) {
                 Ok((text, truncated)) => {
                     let mut entries = parse_entries(&text);
+                    // 全面截断或按行数截断，都意味着"更早的还在文件里"
+                    let has_more = truncated || entries.len() > lines;
                     if entries.len() > lines {
                         entries.drain(0..entries.len() - lines);
                     }
-                    entries.reverse();
-                    (entries, truncated)
+                    // 按时间正序返回：页面从下往上就是 tail -f 的直觉
+                    (entries, has_more)
                 }
                 Err(error) => return err(500, &format!("读取日志失败: {error}")),
             }
@@ -105,7 +107,8 @@ pub(crate) fn handle_logs(method: &Method, url: &str) -> Response<std::io::Curso
             "modified": f.modified,
         })).collect::<Vec<_>>(),
         "file": file_name,
-        "truncated": truncated,
+        "truncated": has_more,
+        "has_more": has_more,
         "entries": entries.iter().map(|e| serde_json::json!({
             "ts": e.ts,
             "level": e.level,

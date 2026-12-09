@@ -9,7 +9,6 @@
 //! 因此随本模块一起搬出入口文件。
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::thread;
 
 use tracing::{debug, info};
 
@@ -96,7 +95,7 @@ pub(crate) fn schedule_periodic_maintenance() {
         debug!("periodic: 上一轮维护尚未结束，跳过本轮");
         return;
     }
-    thread::spawn(|| {
+    crate::logging::spawn(|| {
         let _guard = MaintenanceGuard;
         run_periodic_maintenance();
     });
@@ -117,7 +116,7 @@ pub(crate) fn schedule_reminder_tick() {
         debug!("reminder: 上一轮扫描尚未结束，跳过本轮");
         return;
     }
-    thread::spawn(|| {
+    crate::logging::spawn(|| {
         let _guard = ReminderScanGuard;
         reminder::fire_due();
     });
@@ -142,7 +141,7 @@ fn run_periodic_maintenance() {
     }
 
     // 回神：兑现她自己留下的想起 + 睡前整理（后台线程）
-    std::thread::spawn(|| {
+    crate::logging::spawn(|| {
         for (plan, product) in mind::wake_tick() {
             match product {
                 mind::wake::WakeProduct::Idle(turn) => {
@@ -345,7 +344,7 @@ fn run_periodic_maintenance() {
     let last_review = LAST_MEMORY_REVIEW.load(Ordering::Relaxed);
     if now.saturating_sub(last_review) >= 3600 {
         LAST_MEMORY_REVIEW.store(now, Ordering::Relaxed);
-        std::thread::spawn(|| {
+        crate::logging::spawn(|| {
             memory::ai_review_all();
         });
 

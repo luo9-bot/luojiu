@@ -151,7 +151,7 @@ fn remember_images(user_id: u64, group_id: u64, descriptions: &[String]) {
 
     let name = crate::person_info::get_display_name(user_id, group_id)
         .unwrap_or_else(|| "有人".to_string());
-    std::thread::spawn(move || {
+    crate::logging::spawn(move || {
         for desc in usable {
             let content = format!("（{name}给我看过一张图：{desc}）");
             crate::memory::add(
@@ -352,7 +352,7 @@ fn finish_private_reply(user_id: u64, user_message: &str, reply: &str) {
     // 后处理任务不阻塞，放入后台线程
     let msg = user_message.to_string();
     let rep = reply.to_string();
-    std::thread::spawn(move || {
+    crate::logging::spawn(move || {
         crate::personal_tasks::note_user_message(user_id, 0, &msg);
         crate::personal_tasks::extract_from_conversation(user_id, 0, &msg);
         crate::person_info::extract_facts_from_conversation(user_id, &msg, &rep);
@@ -570,7 +570,7 @@ pub(crate) fn process_group_batch(group_id: u64, user_msgs: &[GroupBatch]) {
             .iter()
             .map(|batch| (batch.user_id, batch.taken.messages.clone()))
             .collect();
-        std::thread::spawn(move || {
+        crate::logging::spawn(move || {
             crate::learner::learn_from_messages(group_id, &learn_msgs);
         });
     }

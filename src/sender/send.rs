@@ -179,7 +179,7 @@ pub(crate) fn safe_send(group_id: u64, user_id: u64, reply: &str, incoming: &str
 
 /// 在独立线程里按她的节奏把消息发出去
 fn spawn_typed_send(group_id: u64, user_id: u64, reply: String, incoming: String) {
-    thread::spawn(move || {
+    crate::logging::spawn(move || {
         send_with_typing(group_id, user_id, &reply, &incoming);
     });
 }
@@ -197,10 +197,10 @@ pub(crate) fn safe_send_quiet(group_id: u64, user_id: u64, reply: &str) -> bool 
             "sender: AI 消息被安全系统拦截"
         );
         if let Some(sanitized) = check.sanitized {
-            thread::spawn(move || send_msg_rhythmic(group_id, user_id, &sanitized));
+            crate::logging::spawn(move || send_msg_rhythmic(group_id, user_id, &sanitized));
         }
         return false;
     }
-    thread::spawn(move || send_msg_rhythmic(group_id, user_id, &cleaned));
+    crate::logging::spawn(move || send_msg_rhythmic(group_id, user_id, &cleaned));
     true
 }

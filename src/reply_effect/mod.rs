@@ -99,7 +99,7 @@ pub(crate) fn observe_message(group_id: u64, user_id: u64, message: &str) {
     }
     drop(_guard);
     if let Some(record) = judge_candidate {
-        std::thread::spawn(move || {
+        crate::logging::spawn(move || {
             let Some(scores) = scoring::judge_with_llm(&record) else {
                 return;
             };

@@ -158,9 +158,7 @@ fn sender() -> Option<&'static SyncSender<Observation>> {
     EVENT_SENDER
         .get_or_init(|| {
             let (tx, rx) = mpsc::sync_channel::<Observation>(QUEUE_CAPACITY);
-            let worker = std::thread::Builder::new()
-                .name("growth-lab-observer".to_string())
-                .spawn(move || {
+            let worker = crate::logging::spawn_named("growth-lab-observer", move || {
                     let directory = crate::config::data_dir().join(DATASET_DIR);
                     if let Err(error) = fs::create_dir_all(&directory) {
                         set_worker_status("error");

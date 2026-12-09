@@ -36,6 +36,7 @@ pub(crate) mod emotion;
 pub(crate) mod extension;
 pub(crate) mod learner;
 pub(crate) mod log_files;
+pub(crate) mod logging;
 pub(crate) mod memory;
 pub(crate) mod mind;
 pub(crate) mod person_info;
@@ -117,7 +118,7 @@ fn init_message_queue() {
     let (tx, rx) = mpsc::channel::<ProcessingTask>();
     MESSAGE_QUEUE.set(MessageQueue { tx }).ok();
 
-    thread::spawn(move || {
+    crate::logging::spawn(move || {
         while let Ok(task) = rx.recv() {
             conversation::handler::process_group_batch(task.group_id, &task.user_msgs);
         }
@@ -137,9 +138,6 @@ impl Drop for ProcessingGuard {
             .remove(&(self.group_id, self.user_id));
     }
 }
-
-/// 日志文件 non-blocking writer 的 guard，必须保持存活
-static FILE_GUARD: OnceLock<tracing_appender::non_blocking::WorkerGuard> = OnceLock::new();
 
 /// 跨线程共享状态 (对话历史、回复时间、bot消息等)
 static SHARED_STATE: OnceLock<RwLock<state::SharedState>> = OnceLock::new();
@@ -242,70 +240,32 @@ where
 
 // ── 插件入口 ────────────────────────────────────────────────────
 
-/// 轻量读取 config.yaml 中的 log 配置 (在完整 config::init 之前调用)
-fn read_log_config(log_dir: &std::path::Path) -> Option<config::LogConfig> {
-    // log_dir = data/plugin_ai_chat/logs, config = data/plugin_ai_chat/config.yaml
-    let config_path = log_dir.parent()?.join("config.yaml");
-    let content = std::fs::read_to_string(&config_path).ok()?;
-    #[derive(serde::Deserialize)]
-    struct Partial {
-        log: Option<config::LogConfig>,
-    }
-    serde_yaml::from_str::<Partial>(&content).ok()?.log
-}
-
 #[cfg(feature = "plugin")]
 #[unsafe(no_mangle)]
 pub extern "C" fn plugin_main() {
-    // 初始化 tracing subscriber：同时输出到控制台和日志文件
-    use time::macros::format_description;
-    use tracing_appender::rolling;
-    use tracing_subscriber::{EnvFilter, fmt, prelude::*};
+    // 插件自己的日志管线：只装在本线程，绝不碰宿主的全局 dispatcher（见 logging 模块文档）
+    logging::init();
+    // 初始化与主循环整体兜住 panic：extern "C" 边界上的 panic 不是 unwind 而是 abort，
+    // 一个插件的 bug 不该带走整个宿主进程。这里把它降级成一条 ERROR + 本线程结束。
+    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run_plugin)) {
+        error!(
+            panic = %panic_message(payload.as_ref()),
+            "plugin: 未捕获的 panic 已被拦截，插件停止，宿主进程继续"
+        );
+    }
+}
 
-    // 日志目录与数据目录同源推导：这里早于 config::init()，不能走 data_dir()，
-    // 规则只在 config::logs_dir 里写一次
-    let log_dir = crate::config::logs_dir();
-    std::fs::create_dir_all(&log_dir).ok();
-    let file_appender = rolling::daily(&log_dir, "ai_chat.log");
-    let (file_writer, _guard) = tracing_appender::non_blocking(file_appender);
-    // 保留 guard 防止 non_blocking writer 被提前 drop
-    FILE_GUARD.set(_guard).ok();
+/// panic 载荷 → 可读消息（`&str` 与 `String` 两种载荷）
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "panic（载荷不可读）".to_string())
+}
 
-    // 从配置读取日志级别 (config.yaml 可能在 init 之前)
-    let log_config = read_log_config(&log_dir);
-    let log_level = log_config
-        .as_ref()
-        .map(|c| c.level.as_str())
-        .unwrap_or("info");
-    let log_enabled = log_config.as_ref().map(|c| c.enabled).unwrap_or(true);
-
-    // 禁用日志时用 error 级别，实际上不输出任何内容
-    let effective_level = if log_enabled { log_level } else { "error" };
-    let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(format!("plugin_ai_chat={},warn", effective_level)));
-
-    // 使用东八区（北京时间）格式: 2026-05-03 14:30:45
-    let timer = fmt::time::LocalTime::new(format_description!(
-        "[year]-[month]-[day] [hour]:[minute]:[second]"
-    ));
-
-    // target 必须保留：没有它一行 "memory: 写入失败" 看不出是哪个模块报的，
-    // WebUI 的「问题来源」也只能凭空猜。文件与控制台用同一套格式。
-    let file_layer = fmt::layer()
-        .with_writer(file_writer)
-        .with_ansi(false)
-        .with_timer(timer.clone());
-
-    let stdout_layer = fmt::layer()
-        .with_ansi(false)
-        .with_timer(timer);
-
-    tracing_subscriber::registry()
-        .with(env_filter)
-        .with(file_layer)
-        .with(stdout_layer)
-        .init();
-
+/// 插件的初始化与 1ms 主循环（真正的工作体）
+fn run_plugin() {
     config::init();
     // 私聊对话历史落在状态库里：启动后先把最近一段装回内存，聊天不因重启断片。
     conversation::history::restore(config::get().conversation.max_history);
@@ -316,7 +276,7 @@ pub extern "C" fn plugin_main() {
     info!(
         version = env!("CARGO_PKG_VERSION"),
         model = %config::get().model,
-        level = effective_level,
+        level = logging::level(),
         "plugin: 启动完成（本次运行的日志起点）"
     );
 
@@ -419,11 +379,11 @@ pub extern "C" fn plugin_main() {
 
     // 启动管理后台 (后台线程)
     if !config::get().admin.token.is_empty() {
-        thread::spawn(admin::start_server);
+        crate::logging::spawn(admin::start_server);
     }
 
     // 表情包维护线程（定期清理 + steal_emoji + do_replace）
-    thread::spawn(|| {
+    crate::logging::spawn(|| {
         use std::time::Duration;
         loop {
             thread::sleep(Duration::from_secs(3600)); // 每小时执行

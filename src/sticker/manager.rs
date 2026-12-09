@@ -96,7 +96,7 @@ pub(crate) fn register_from_cq(cq_message: &str) -> Option<String> {
                 // 异步获取并持久化自然语言描述
                 let hash_cp = hash.clone();
                 let url_cp = url.clone();
-                std::thread::spawn(move || {
+                crate::logging::spawn(move || {
                     if let Some(nl_desc) = crate::vision::recognize(&url_cp) {
                         super::store::update_vlm_description(&hash_cp, &nl_desc);
                         debug!(hash = %hash_cp[..16.min(hash_cp.len())], "sticker: stored VLM description");

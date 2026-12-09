@@ -46,7 +46,7 @@ src/
 ├── timing.rs       # 打字延迟、回复拆分
 ├── ai.rs           # AI 调用封装
 ├── handler.rs      # 消息处理入口
-└── main.rs         # 插件入口
+└── lib.rs          # 插件入口（extern "C" fn plugin_main，日志在 logging.rs）
 frontend/
 ├── src/views/      # Vue 页面组件
 │   ├── ConfigView.vue      # 配置编辑（基于 sections 数组定义字段映射）

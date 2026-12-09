@@ -18,6 +18,8 @@
           <input v-model="keyword" class="glass-input" placeholder="搜索关键词 / 模块 / QQ号" style="width:180px" />
           <button class="btn btn-ghost btn-sm" @click="autoRefresh = !autoRefresh">{{ autoRefresh ? '⏸ 暂停' : '▶ 自动刷新' }}</button>
           <button class="btn btn-ghost btn-sm" @click="load">刷新</button>
+          <button class="btn btn-ghost btn-sm" @click="copyVisible" title="复制当前筛选出的日志">📋 复制</button>
+          <button class="btn btn-ghost btn-sm" @click="downloadLog" title="把当前筛选结果存成 .txt">⬇ 导出</button>
         </div>
       </div>
 
@@ -25,7 +27,10 @@
         <span v-if="error" class="meta-error">读取失败：{{ error }}</span>
         <span v-else-if="!enabled" class="meta-warn">配置里 log.enabled = false：不再写新日志，历史文件仍可查看</span>
         <span v-else>日志级别 <b>{{ cfgLevel || '-' }}</b> · 日志保留 <b>{{ retentionLabel }}</b> · 目录 <code>{{ dir || '-' }}</code></span>
-        <span class="muted">{{ file || '暂无文件' }}<template v-if="truncated">（只读取文件末尾 512 KB）</template></span>
+        <span class="muted">
+          {{ file || '暂无文件' }}
+          <template v-if="hasMore">（末尾 512 KB，更早的内容请用「导出」或直接看文件）</template>
+        </span>
       </div>
 
       <div class="sources" v-if="problemSources.length">
@@ -50,7 +55,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { api } from '../api.js'
 
 const RANK = { TRACE: 0, DEBUG: 1, INFO: 2, WARN: 3, ERROR: 4 }
@@ -64,7 +69,7 @@ const enabled = ref(true)
 const cfgLevel = ref('')
 const dir = ref('')
 const retentionDays = ref(null)
-const truncated = ref(false)
+const hasMore = ref(false)
 const error = ref('')
 let timer = null
 
@@ -114,6 +119,36 @@ function size(bytes) {
   return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.ceil(bytes / 1024) + ' KB'
 }
 
+function renderedText() {
+  return filtered.value
+    .map(e => `[${e.ts}] ${e.level} ${e.target || ''}: ${e.message}`)
+    .join('\n')
+}
+
+async function copyVisible() {
+  try {
+    await navigator.clipboard.writeText(renderedText())
+  } catch {
+    // 非 https / 无剪贴板权限时退化为导出
+    downloadLog()
+  }
+}
+
+function downloadLog() {
+  const blob = new Blob([renderedText()], { type: 'text/plain;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = (file.value || 'ai_chat.log') + '.txt'
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+function scrollToBottom() {
+  const body = document.querySelector('.log-body')
+  if (body) body.scrollTop = body.scrollHeight
+}
+
 async function load() {
   try {
     const q = file.value ? '?file=' + encodeURIComponent(file.value) : ''
@@ -124,8 +159,11 @@ async function load() {
     cfgLevel.value = d.level || ''
     dir.value = d.dir || ''
     retentionDays.value = d.retention_days ?? null
-    truncated.value = !!d.truncated
+    hasMore.value = !!(d.has_more ?? d.truncated)
     error.value = ''
+    await nextTick()
+    // 后端按时间正序返回：跟到底部才是最新一条，和 tail -f 一致
+    if (autoRefresh.value) scrollToBottom()
   } catch (e) {
     error.value = e.message
   }
