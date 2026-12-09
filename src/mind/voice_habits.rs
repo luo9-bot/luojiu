@@ -10,13 +10,11 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use serde::{Deserialize, Serialize};
-use tracing::warn;
 
 use crate::config;
-use crate::util;
+use crate::util::{self, CachedJson};
 
 /// 连续几次就把这件事递给她。2 = "第二次就已经在重复了"，再高就成了事后总结。
 const STREAK_THRESHOLD: u32 = 2;
@@ -207,53 +205,31 @@ fn render(habit: &Habit, now: u64) -> Option<String> {
     ))
 }
 
-// ── 状态存取（回复落地时写，渲染时只读内存）────────────────────
+// ── 状态存取（回复落地时写，渲染时只读）────────────────────────
+
+static STORE: CachedJson<Store> = CachedJson::new(store_path, "voice_habits");
 
 fn store_path() -> PathBuf {
     config::data_dir().join("mind").join("voice_habits.json")
 }
 
-fn load() -> Store {
-    let Ok(text) = std::fs::read_to_string(store_path()) else {
-        return Store::default();
-    };
-    serde_json::from_str(&text).unwrap_or_else(|error| {
-        warn!(error = %error, "voice_habits: 状态解析失败，按空处理");
-        Store::default()
-    })
-}
-
-fn store() -> MutexGuard<'static, Store> {
-    static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
-    STORE
-        .get_or_init(|| Mutex::new(load()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn save(store: &Store) {
-    let mut trimmed = store.clone();
-    if trimmed.habits.len() > MAX_SCOPES {
-        let mut by_age: Vec<(String, u64)> = trimmed
-            .habits
-            .iter()
-            .map(|(key, habit)| (key.clone(), habit.updated_at))
-            .collect();
-        // 新的在前；超出的（最久没动的会话）丢掉
-        by_age.sort_by(|a, b| b.1.cmp(&a.1));
-        for (key, _) in by_age.into_iter().skip(MAX_SCOPES) {
-            trimmed.habits.remove(&key);
-        }
+/// 落盘前就地裁剪
+///
+/// 磁盘与内存是同一份状态：只裁剪副本，上限就只在文件里成立——内存里的会话
+/// 依旧无限增长，下一次写盘又原样写回去。
+fn trim(state: &mut Store) {
+    if state.habits.len() <= MAX_SCOPES {
+        return;
     }
-    let json = match serde_json::to_string(&trimmed) {
-        Ok(json) => json,
-        Err(error) => {
-            warn!(error = %error, "voice_habits: 状态序列化失败");
-            return;
-        }
-    };
-    if let Err(error) = util::atomic_write(store_path(), json) {
-        warn!(error = %error, "voice_habits: 状态落盘失败");
+    let mut by_age: Vec<(String, u64)> = state
+        .habits
+        .iter()
+        .map(|(key, habit)| (key.clone(), habit.updated_at))
+        .collect();
+    // 新的在前；超出的（最久没动的会话）丢掉
+    by_age.sort_by(|a, b| b.1.cmp(&a.1));
+    for (key, _) in by_age.into_iter().skip(MAX_SCOPES) {
+        state.habits.remove(&key);
     }
 }
 
@@ -265,16 +241,19 @@ fn save(store: &Store) {
 pub(crate) fn observe(scope: Scope, reply: &str) {
     let shape = shape(reply);
     let now = util::now_secs();
-    let mut state = store();
+    let mut state = STORE.load();
     let habit = state.habits.entry(scope.key()).or_default();
-    if apply(habit, shape, now) {
-        save(&state);
+    if !apply(habit, shape, now) {
+        // 计数没动就不落盘：绝大多数回复都不改变连击
+        return;
     }
+    trim(&mut state);
+    STORE.store(&state);
 }
 
 /// 渲染"你刚才说话的样子"，供 voice 注入（不到阈值时 None）
 pub(crate) fn context_block(scope: Scope) -> Option<String> {
-    let state = store();
+    let state = STORE.load();
     let habit = state.habits.get(&scope.key())?;
     render(habit, util::now_secs())
 }

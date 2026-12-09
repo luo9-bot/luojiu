@@ -1,9 +1,8 @@
 //! 表达学习数据结构和持久化
 
-use crate::util::MutexExt;
+use crate::util::CachedJson;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct ExpressionHabit {
@@ -35,29 +34,18 @@ pub(crate) struct LearnerStore {
     pub last_learned: HashMap<u64, u64>,
 }
 
-pub(crate) static STORE: Mutex<Option<LearnerStore>> = Mutex::new(None);
+static STORE: CachedJson<LearnerStore> = CachedJson::new(store_path, "learner");
 
 pub(crate) fn store_path() -> std::path::PathBuf {
     crate::config::data_dir().join("learner.json")
 }
 
 pub(crate) fn load_store() -> LearnerStore {
-    let mut g = STORE.lock_recover();
-    if g.is_none() {
-        *g = Some(crate::util::load_json(&store_path()));
-    }
-    g.as_ref().cloned().unwrap_or_default()
+    STORE.load()
 }
 
 pub(crate) fn save_store(store: &LearnerStore) {
-    {
-        let mut g = STORE.lock_recover();
-        *g = Some(store.clone());
-        // 锁在这里释放：磁盘延迟不该决定锁的持有时间
-    }
-    if let Err(error) = crate::util::save_json(&store_path(), store) {
-        tracing::warn!(error = %error, path = %store_path().display(), "learner: 持久化失败");
-    }
+    STORE.store(store);
 }
 
 pub(crate) const LEARN_INTERVAL_SECS: u64 = 30;

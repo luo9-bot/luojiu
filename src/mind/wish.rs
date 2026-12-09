@@ -10,13 +10,12 @@
 //! 提醒以"想起"（意图堆）的形式出现，说不提起由她自己决定。
 
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 use crate::config;
-use crate::util;
+use crate::util::{self, JsonFile};
 
 /// 活跃目标上限：她不会同时追着一百件事
 const MAX_ACTIVE_GOALS: usize = 8;
@@ -131,35 +130,22 @@ struct WishStore {
     ideas: Vec<WishIdea>,
 }
 
-// ── 存储（Mutex + 原子 tmp+rename，中断恢复） ───────────────────
+// ── 存储（磁盘为唯一真相；读改写由 STORE_LOCK 保证原子） ───────
 
 static STORE_LOCK: Mutex<()> = Mutex::new(());
+
+static STORE_FILE: JsonFile = JsonFile::new(wish_path, "wish");
 
 fn wish_path() -> PathBuf {
     config::data_dir().join("mind").join("wish.json")
 }
 
 fn load_store() -> WishStore {
-    let Ok(content) = fs::read_to_string(wish_path()) else {
-        return WishStore::default();
-    };
-    match serde_json::from_str(&content) {
-        Ok(store) => store,
-        Err(e) => {
-            warn!(error = %e, "wish: 愿望库解析失败，按空处理");
-            WishStore::default()
-        }
-    }
+    STORE_FILE.load()
 }
 
 fn save_store(store: &WishStore) {
-    let Ok(json) = serde_json::to_string_pretty(store) else {
-        warn!("wish: 愿望库序列化失败");
-        return;
-    };
-    if let Err(e) = crate::util::atomic_write(wish_path(), json) {
-        warn!(error = %e, "wish: 愿望库落盘失败");
-    }
+    STORE_FILE.save(store);
 }
 
 fn next_id(store: &mut WishStore) -> u64 {
@@ -174,21 +160,6 @@ fn clean_text(text: &str) -> Option<String> {
         return None;
     }
     Some(trimmed.to_string())
-}
-
-/// 归一化文本（去标点留实字，小写）——用于"同一个念头"的判重
-fn normalized(text: &str) -> String {
-    text.chars()
-        .filter(|ch| ch.is_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(ch))
-        .collect::<String>()
-        .to_lowercase()
-}
-
-/// 判断两个愿望文本是不是同一个念头（一方包含另一方）
-fn same_wish(left: &str, right: &str) -> bool {
-    let left = normalized(left);
-    let right = normalized(right);
-    left.len() >= 4 && right.len() >= 4 && (left.contains(&right) || right.contains(&left))
 }
 
 // ── 目标 ────────────────────────────────────────────────────────
@@ -220,7 +191,7 @@ pub(crate) fn add_goal(
     if let Some(existing) = store
         .goals
         .iter_mut()
-        .find(|g| g.status.is_active() && same_wish(&g.text, &text))
+        .find(|g| g.status.is_active() && util::same_phrase(&g.text, &text))
     {
         existing.updated_at = util::now_secs();
         existing.priority = existing.priority.max(priority);
@@ -375,7 +346,7 @@ pub(crate) fn add_idea(text: &str, excitement: u8, source: WishSource) -> Option
     if let Some(existing) = store
         .ideas
         .iter_mut()
-        .find(|i| i.status.is_alive() && same_wish(&i.text, &text))
+        .find(|i| i.status.is_alive() && util::same_phrase(&i.text, &text))
     {
         existing.updated_at = util::now_secs();
         existing.excitement = existing.excitement.max(excitement);
@@ -501,10 +472,10 @@ mod tests {
     }
 
     #[test]
-    fn same_wish_ignores_punctuation() {
-        assert!(same_wish("想学会做提拉米苏！", "想学会做提拉米苏"));
-        assert!(same_wish("去一次海边旅行", "海边旅行"));
-        assert!(!same_wish("学会做提拉米苏", "整理书架"));
+    fn same_phrase_ignores_punctuation() {
+        assert!(util::same_phrase("想学会做提拉米苏！", "想学会做提拉米苏"));
+        assert!(util::same_phrase("去一次海边旅行", "海边旅行"));
+        assert!(!util::same_phrase("学会做提拉米苏", "整理书架"));
     }
 
     #[test]

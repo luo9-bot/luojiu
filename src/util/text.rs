@@ -82,9 +82,38 @@ pub(crate) fn normalize_cache_key(text: &str) -> String {
         .to_lowercase()
 }
 
+/// 判重用的归一形态：只留字母数字与汉字，转小写
+///
+/// "买猫粮！"与"买猫粮"必须折叠成同一件事——同一个愿望/任务被记两次，
+/// 比漏记更难收拾。它只用于**判同**，不用于展示，也不用于语义匹配。
+pub(crate) fn normalize_for_match(text: &str) -> String {
+    text.chars()
+        .filter(|ch| ch.is_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(ch))
+        .collect::<String>()
+        .to_lowercase()
+}
+
+/// 两段文本是不是"同一件事"：归一后一方包含另一方，且都不少于 4 字
+///
+/// 4 字门槛挡住"吃"包含"吃"这类单字误判——短文本宁可不合并。
+pub(crate) fn same_phrase(left: &str, right: &str) -> bool {
+    let left = normalize_for_match(left);
+    let right = normalize_for_match(right);
+    left.len() >= 4 && right.len() >= 4 && (left.contains(&right) || right.contains(&left))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 判同只看实字：标点与 ASCII 大小写不构成"另一件事"
+    #[test]
+    fn same_phrase_ignores_punctuation_and_ascii_case() {
+        assert!(same_phrase("想学会做提拉米苏！", "想学会做提拉米苏"));
+        assert!(same_phrase("Rust 怎么装", "rust怎么装"));
+        assert!(!same_phrase("学会做提拉米苏", "整理书架"));
+        assert!(!same_phrase("吃", "吃"), "短文本不判同，避免单字误合并");
+    }
 
     #[test]
     fn plain_text_passes_through() {

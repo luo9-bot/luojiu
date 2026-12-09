@@ -1,7 +1,8 @@
 //! 个人任务系统：把计划和社交承诺转化为可推进的执行状态。
 
+use std::sync::{Mutex, MutexGuard};
+
 use serde::{Deserialize, Serialize};
-use std::fs;
 use tracing::debug;
 
 const MAX_ACTIVE_TASKS: usize = 30;
@@ -85,37 +86,27 @@ struct TaskStore {
     tasks: Vec<PersonalTask>,
 }
 
+static STORE_FILE: crate::util::JsonFile = crate::util::JsonFile::new(store_path, "personal_tasks");
+
+/// 读改写必须串行：两个线程各自 load→save 会丢掉对方刚写入的任务
+static STORE_LOCK: Mutex<()> = Mutex::new(());
+
+fn store_lock() -> MutexGuard<'static, ()> {
+    STORE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn store_path() -> std::path::PathBuf {
     crate::config::data_dir().join("personal_tasks.json")
 }
 
 fn load() -> TaskStore {
-    fs::read_to_string(store_path())
-        .ok()
-        .and_then(|content| serde_json::from_str(&content).ok())
-        .unwrap_or_default()
+    STORE_FILE.load()
 }
 
 fn save(store: &TaskStore) {
-    if let Ok(content) = serde_json::to_string_pretty(store)
-        && let Err(error) = crate::util::atomic_write(store_path(), content)
-    {
-        tracing::warn!(error = %error, "写盘失败");
-    }
-}
-
-fn normalized(value: &str) -> String {
-    value
-        .chars()
-        .filter(|ch| ch.is_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(ch))
-        .collect::<String>()
-        .to_lowercase()
-}
-
-fn titles_similar(left: &str, right: &str) -> bool {
-    let left = normalized(left);
-    let right = normalized(right);
-    left.len() >= 4 && right.len() >= 4 && (left.contains(&right) || right.contains(&left))
+    STORE_FILE.save(store);
 }
 
 /// 新增任务；相同未完成事项只补充进展，避免把同一个念头拆成多项任务。
@@ -130,12 +121,13 @@ pub(crate) fn add_or_reinforce(
     }
 
     let now = crate::util::now_secs();
+    let _guard = store_lock();
     let mut store = load();
     if let Some(task) = store.tasks.iter_mut().find(|task| {
         task.status.is_active()
             && task.associated_user == associated_user
             && task.associated_group == associated_group
-            && titles_similar(&task.title, title)
+            && crate::util::same_phrase(&task.title, title)
     }) {
         // 不把提取模型的原话再写回进展：它下一轮会读到这行，
         // 于是"再次确认：X"层层复制成 #20 那种滚雪球式进展。
@@ -182,6 +174,7 @@ pub(crate) fn add_or_reinforce(
 /// 只登记"对方有回音"这件事供后续复盘，不再把任务立刻翻回进行中：
 /// 自动复活会让一件对方根本没接的事无限循环（等 → 复活 → 跟进 → 再等）。
 pub(crate) fn note_user_message(user_id: u64, group_id: u64, message: &str) {
+    let _guard = store_lock();
     let mut store = load();
     let now = crate::util::now_secs();
     let mut changed = false;
@@ -215,6 +208,7 @@ pub(crate) fn note_user_message(user_id: u64, group_id: u64, message: &str) {
 /// 表现就是她隔几小时又来催同一件事。到达上限后直接 Abandoned：
 /// 真人不会为一件没回音的事无限排期。
 pub(crate) fn review_due_tasks() {
+    let _guard = store_lock();
     let mut store = load();
     let now = crate::util::now_secs();
     let mut changed = false;
@@ -254,6 +248,7 @@ pub(crate) fn review_due_tasks() {
 }
 
 fn mark_waiting_for_person(task_id: u64) {
+    let _guard = store_lock();
     let mut store = load();
     let now = crate::util::now_secs();
     if let Some(task) = store.tasks.iter_mut().find(|task| task.id == task_id) {
@@ -438,8 +433,8 @@ mod tests {
 
     #[test]
     fn matching_titles_are_merged() {
-        assert!(titles_similar("明天约小王见面", "约小王见面"));
-        assert!(!titles_similar("去吃饭", "整理书架"));
+        assert!(crate::util::same_phrase("明天约小王见面", "约小王见面"));
+        assert!(!crate::util::same_phrase("去吃饭", "整理书架"));
     }
 
     fn task(

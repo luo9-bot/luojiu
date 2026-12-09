@@ -1,8 +1,7 @@
 //! 回复效果数据结构和持久化
 
-use crate::util::MutexExt;
+use crate::util::CachedJson;
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) enum EffectStatus {
@@ -36,29 +35,18 @@ pub(crate) struct EffectStore {
     pub records: Vec<ReplyEffectRecord>,
 }
 
-pub(crate) static STORE: Mutex<Option<EffectStore>> = Mutex::new(None);
+static STORE: CachedJson<EffectStore> = CachedJson::new(store_path, "reply_effect");
 
 pub(crate) fn store_path() -> std::path::PathBuf {
     crate::config::data_dir().join("reply_effects.json")
 }
 
 pub(crate) fn load_store() -> EffectStore {
-    let mut guard = STORE.lock_recover();
-    if guard.is_none() {
-        *guard = Some(crate::util::load_json(&store_path()));
-    }
-    guard.clone().unwrap_or_default()
+    STORE.load()
 }
 
 pub(crate) fn save_store(store: &EffectStore) {
-    {
-        let mut guard = STORE.lock_recover();
-        *guard = Some(store.clone());
-        // 锁在这里释放：磁盘延迟不该决定锁的持有时间
-    }
-    if let Err(error) = crate::util::save_json(&store_path(), store) {
-        tracing::warn!(error = %error, path = %store_path().display(), "reply_effect: 持久化失败");
-    }
+    STORE.store(store);
 }
 
 pub(crate) const OBSERVATION_WINDOW: u64 = 600;
