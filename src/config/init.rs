@@ -86,6 +86,7 @@ fn fallback_config() -> Config {
     Config {
         search: Default::default(),
         reminder: ReminderConfig::default(),
+        notice: NoticeConfig::default(),
         api_key: String::new(),
         base_url: "https://api.deepseek.com".into(),
         model: "deepseek-chat".into(),

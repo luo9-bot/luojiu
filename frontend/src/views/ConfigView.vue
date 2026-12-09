@@ -311,6 +311,12 @@ const sections = [
       { key: 'log.retention_days', label: '日志保留天数(0=不清理)', type: 'number' },
     ]
   },
+  { id: 'notice', label: '通知', color: 'var(--text-2)',
+    fields: [
+      { key: 'notice.poke_back', label: '被戳就戳回去', type: 'bool' },
+      { key: 'notice.poke_back_cooldown_secs', label: '回戳冷却(秒)', type: 'number' },
+    ]
+  },
   { id: 'admin', label: '管理', color: 'var(--text-2)',
     fields: [
       { key: 'admin.token', label: '管理 Token', type: 'string' },

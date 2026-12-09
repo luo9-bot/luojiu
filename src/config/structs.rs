@@ -39,6 +39,9 @@ pub(crate) struct Config {
     /// 提醒：用户委托的一次性到点提醒（`提醒我:`）
     #[serde(default)]
     pub reminder: ReminderConfig,
+    /// NapCat 通知：她感觉得到发生在她身上的事（目前是戳一戳）
+    #[serde(default)]
+    pub notice: NoticeConfig,
     #[serde(default)]
     pub embedding: EmbeddingConfig,
     #[serde(default)]
@@ -278,6 +281,33 @@ impl Default for ReminderConfig {
             min_gap_minutes: default_reminder_min_gap(),
             daily_limit: default_reminder_daily_limit(),
             max_chars: default_reminder_max_chars(),
+        }
+    }
+}
+
+/// NapCat 通知配置
+///
+/// 通知是"发生在她身上的事"，不是业务：戳一戳进她的感官，
+/// 回戳是她的动作，因此可以单独关掉而不影响感觉。
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub(crate) struct NoticeConfig {
+    /// 被戳时戳回去（关掉只留下"被戳了"的感官）
+    #[serde(default = "default_true")]
+    pub poke_back: bool,
+    /// 同一会话两次回戳的最小间隔（秒）：防止互相戳成刷屏
+    #[serde(default = "default_poke_back_cooldown")]
+    pub poke_back_cooldown_secs: u64,
+}
+
+fn default_poke_back_cooldown() -> u64 {
+    30
+}
+
+impl Default for NoticeConfig {
+    fn default() -> Self {
+        Self {
+            poke_back: default_true(),
+            poke_back_cooldown_secs: default_poke_back_cooldown(),
         }
     }
 }
