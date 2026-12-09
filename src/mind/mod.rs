@@ -19,6 +19,7 @@ pub(crate) mod sensation;
 pub(crate) mod social;
 pub(crate) mod stream;
 pub(crate) mod style;
+pub(crate) mod voice_habits;
 pub(crate) mod wake;
 pub(crate) mod wish;
 

@@ -367,6 +367,14 @@ pub(crate) fn speak_group(
         user_content.push_str("\n\n");
         user_content.push_str(&block);
     }
+    // 她自己的说话形状：连着用问句收尾、连着附和时，让她自己看见
+    // （不到阈值不出现——不是每轮都念一遍的规矩）
+    if let Some(block) =
+        mind::voice_habits::context_block(mind::voice_habits::Scope::Group(group_id))
+    {
+        user_content.push_str("\n\n");
+        user_content.push_str(&block);
+    }
     // 风格神经元：从她自己的回复记录学来的统计先验（有训练产物时才出现）
     if let Some(block) = style_block(group_id, &new_perceptions, primary) {
         user_content.push_str("\n\n");
@@ -478,6 +486,13 @@ pub(crate) fn speak_private(
     }
     // 风格神经元：私聊场景的手感先验（有训练产物时才出现）
     if let Some(block) = style_block(0, message, user_id) {
+        user_content.push_str("\n\n");
+        user_content.push_str(&block);
+    }
+    // 她自己的说话形状：一对一里最容易一路问下去，也最容易一路附和
+    if let Some(block) =
+        mind::voice_habits::context_block(mind::voice_habits::Scope::Private(user_id))
+    {
         user_content.push_str("\n\n");
         user_content.push_str(&block);
     }

@@ -1,0 +1,337 @@
+//! 她对自己说话形状的观察：问句收尾与附和开场
+//!
+//! "别总反问""要有自己的看法"这两句话早就写在 `defaults/core_rules.prompt` 里了。
+//! 她读得到，但她不知道**这一小段对话里**自己已经连问了三句、连着附和了三句——
+//! 提示词是对所有时刻说的，"你刚才又推回去了"才对此刻的她成立。
+//!
+//! 本模块只做一件事：数她**自己刚说出口的话**的形状，连续到阈值时把这件事当作
+//! 她的体验递回下一轮。感受归她，改不改口也归她：不禁止问句、不改写内容、不参与门控。
+//! 与 `mind/social` 的"你刚说的话没人接"是同一形状的第二个观察。
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+use serde::{Deserialize, Serialize};
+use tracing::warn;
+
+use crate::config;
+use crate::util;
+
+/// 连续几次就把这件事递给她。2 = "第二次就已经在重复了"，再高就成了事后总结。
+const STREAK_THRESHOLD: u32 = 2;
+/// 这么久没说话，旧账不再提——她早就换了话题，翻旧账比问句更不像人。
+const STALE_SECS: u64 = 30 * 60;
+/// 状态文件保留的会话数上限：长期运行也不让文件无限长
+const MAX_SCOPES: usize = 200;
+
+/// 附和开场的最大长度：再长就是"先接一句、再说自己的"，不是纯附和
+const ECHO_MAX_CHARS: usize = 10;
+
+/// 附和开场：接住了对方的话，却没说出自己的判断
+const ECHO_OPENERS: [&str; 10] = [
+    "确实",
+    "也是",
+    "没错",
+    "对的",
+    "对啊",
+    "是啊",
+    "有道理",
+    "说得对",
+    "嗯嗯",
+    "哈哈对",
+];
+
+/// 问句收尾。
+///
+/// 不能只看问号：日常中文大量省略标点（"然后呢""你说呢"），而"呢"本身既可以是
+/// 问句也可以是陈述（"我还没吃呢"）。所以收尾词按**具体形态**列举，
+/// 宁可漏掉一个问句，也不要凭空告诉她"你刚才在问"。
+const QUESTION_TAILS: [&str; 14] = [
+    "？",
+    "?",
+    "吗",
+    "么",
+    "你呢",
+    "他呢",
+    "她呢",
+    "然后呢",
+    "后来呢",
+    "结果呢",
+    "你说呢",
+    "怎么了",
+    "为什么",
+    "怎么办",
+];
+
+// ── 模型 ───────────────────────────────────────────────────────
+
+/// 观察的会话范围。群聊按群号、私聊按人，两个命名空间不混。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scope {
+    Group(u64),
+    Private(u64),
+}
+
+impl Scope {
+    /// 状态文件里的键：`g<群号>` / `p<QQ号>`
+    fn key(self) -> String {
+        match self {
+            Scope::Group(id) => format!("g{id}"),
+            Scope::Private(id) => format!("p{id}"),
+        }
+    }
+}
+
+/// 一句话的形状：她这一轮是怎么开口、怎么收尾的
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Shape {
+    /// 以问句收尾（把话头推回给对方）
+    pub question_tail: bool,
+    /// 以附和开场（"确实""也是"）
+    pub echo_open: bool,
+}
+
+/// 一个会话的连击计数
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Habit {
+    #[serde(default)]
+    pub question_streak: u32,
+    #[serde(default)]
+    pub echo_streak: u32,
+    /// 最后一次观察时刻（unix 秒），用于过期判定
+    #[serde(default)]
+    pub updated_at: u64,
+}
+
+/// 落盘的整体状态
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Store {
+    #[serde(default)]
+    habits: HashMap<String, Habit>,
+}
+
+// ── 纯函数：分类 / 计数 / 渲染 ─────────────────────────────────
+
+/// 去掉 CQ 码，避免 `[CQ:face,id=1]` 之类干扰收尾判定
+fn strip_cq(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("[CQ:") {
+        out.push_str(&rest[..start]);
+        match rest[start..].find(']') {
+            Some(end) => rest = &rest[start + end + 1..],
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 她说出口的这一句是什么形状
+///
+/// 分段（`|^|` / 换行）取首段判开场、末段判收尾：她可以一段附和、另一段反问，
+/// 两件事同时成立。
+pub(crate) fn shape(reply: &str) -> Shape {
+    let segments: Vec<String> = reply
+        .split("|^|")
+        .flat_map(|part| part.split('\n'))
+        .map(strip_cq)
+        .map(|part| part.trim().to_string())
+        .filter(|part| !part.is_empty())
+        .collect();
+
+    let (Some(opening), Some(tail)) = (segments.first(), segments.last()) else {
+        return Shape::default();
+    };
+
+    // 附和是一句短开场（"确实""也是，哈哈"）；"确实，我觉得 B 更好"是给了判断的，
+    // 不该被算成附和——先接一句再补自己的看法，正是想要的样子。
+    let short_opening = opening.chars().count() <= ECHO_MAX_CHARS;
+
+    Shape {
+        question_tail: QUESTION_TAILS.iter().any(|suffix| tail.ends_with(suffix)),
+        echo_open: short_opening
+            && ECHO_OPENERS
+                .iter()
+                .any(|opener| opening.starts_with(opener)),
+    }
+}
+
+/// 按这一句的形状推进连击；返回计数是否真的动了（没动就不必落盘）
+fn apply(habit: &mut Habit, shape: Shape, now: u64) -> bool {
+    let before = (habit.question_streak, habit.echo_streak);
+    habit.question_streak = if shape.question_tail {
+        habit.question_streak.saturating_add(1)
+    } else {
+        0
+    };
+    habit.echo_streak = if shape.echo_open {
+        habit.echo_streak.saturating_add(1)
+    } else {
+        0
+    };
+    habit.updated_at = now;
+    (habit.question_streak, habit.echo_streak) != before
+}
+
+/// 把连击渲染成她自己的体验句；没到阈值、或已经过期就什么都不说
+fn render(habit: &Habit, now: u64) -> Option<String> {
+    if habit.updated_at == 0 || now.saturating_sub(habit.updated_at) > STALE_SECS {
+        return None;
+    }
+
+    let mut lines: Vec<String> = Vec::new();
+    if habit.question_streak >= STREAK_THRESHOLD {
+        lines.push(format!(
+            "你连着 {} 句都用问句收尾了——想知道的早问完了，这一回先说你自己的。",
+            habit.question_streak
+        ));
+    }
+    if habit.echo_streak >= STREAK_THRESHOLD {
+        lines.push(format!(
+            "你连着 {} 句都是以附和开场（「确实」「也是」这一类）——接话之前先给出你自己的判断。",
+            habit.echo_streak
+        ));
+    }
+    if lines.is_empty() {
+        return None;
+    }
+
+    Some(format!(
+        "# 你刚才说话的样子（你自己的观察，不是命令）\n{}",
+        lines.join("\n")
+    ))
+}
+
+// ── 状态存取（回复落地时写，渲染时只读内存）────────────────────
+
+fn store_path() -> PathBuf {
+    config::data_dir().join("mind").join("voice_habits.json")
+}
+
+fn load() -> Store {
+    let Ok(text) = std::fs::read_to_string(store_path()) else {
+        return Store::default();
+    };
+    serde_json::from_str(&text).unwrap_or_else(|error| {
+        warn!(error = %error, "voice_habits: 状态解析失败，按空处理");
+        Store::default()
+    })
+}
+
+fn store() -> MutexGuard<'static, Store> {
+    static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
+    STORE
+        .get_or_init(|| Mutex::new(load()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn save(store: &Store) {
+    let mut trimmed = store.clone();
+    if trimmed.habits.len() > MAX_SCOPES {
+        let mut by_age: Vec<(String, u64)> = trimmed
+            .habits
+            .iter()
+            .map(|(key, habit)| (key.clone(), habit.updated_at))
+            .collect();
+        // 新的在前；超出的（最久没动的会话）丢掉
+        by_age.sort_by(|a, b| b.1.cmp(&a.1));
+        for (key, _) in by_age.into_iter().skip(MAX_SCOPES) {
+            trimmed.habits.remove(&key);
+        }
+    }
+    let json = match serde_json::to_string(&trimmed) {
+        Ok(json) => json,
+        Err(error) => {
+            warn!(error = %error, "voice_habits: 状态序列化失败");
+            return;
+        }
+    };
+    if let Err(error) = util::atomic_write(store_path(), json) {
+        warn!(error = %error, "voice_habits: 状态落盘失败");
+    }
+}
+
+// ── 入口：观察与注入 ───────────────────────────────────────────
+
+/// 回复落地时调用：观察她刚发出去的那一句
+///
+/// 只在批次处理线程上被调用（不在 1ms 主循环里），一次小文件写。
+pub(crate) fn observe(scope: Scope, reply: &str) {
+    let shape = shape(reply);
+    let now = util::now_secs();
+    let mut state = store();
+    let habit = state.habits.entry(scope.key()).or_default();
+    if apply(habit, shape, now) {
+        save(&state);
+    }
+}
+
+/// 渲染"你刚才说话的样子"，供 voice 注入（不到阈值时 None）
+pub(crate) fn context_block(scope: Scope) -> Option<String> {
+    let state = store();
+    let habit = state.habits.get(&scope.key())?;
+    render(habit, util::now_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shape_reads_both_ends_of_one_reply() {
+        assert!(shape("吃了吗").question_tail);
+        assert!(shape("然后呢").question_tail);
+        assert!(shape("你说呢？").question_tail);
+        assert!(!shape("我还没吃呢").question_tail, "陈述里的呢不算问句");
+        // 分段：一段附和、一段反问，两件事同时成立
+        let both = shape("确实不错|^|那你呢？");
+        assert!(both.echo_open && both.question_tail);
+        // 表情包/CQ 码不构成附和
+        assert_eq!(shape("[CQ:face,id=1]"), Shape::default());
+        assert!(!shape("哈哈哈哈").question_tail);
+        // "确实，我觉得 B 更好"给了判断，不算附和
+        assert!(!shape("确实，我觉得 B 更好").echo_open);
+        assert!(shape("也是，哈哈").echo_open);
+    }
+
+    #[test]
+    fn apply_breaks_streak_on_a_normal_sentence() {
+        let mut habit = Habit::default();
+        assert!(apply(&mut habit, shape("吃了吗？"), 100));
+        assert!(apply(&mut habit, shape("那你呢"), 101));
+        assert_eq!(habit.question_streak, 2);
+
+        assert!(apply(&mut habit, shape("我刚吃完"), 102), "清零也是变化");
+        assert_eq!(habit.question_streak, 0);
+
+        // 已经是 0 又说了陈述句：没有任何计数移动，调用方不必落盘
+        assert!(!apply(&mut habit, shape("在忙"), 103));
+    }
+
+    #[test]
+    fn render_only_speaks_above_threshold_and_before_it_goes_stale() {
+        let mut habit = Habit::default();
+        apply(&mut habit, shape("那你呢"), 100);
+        assert!(render(&habit, 101).is_none(), "一句还不构成习惯");
+
+        apply(&mut habit, shape("你说呢"), 102);
+        let block = render(&habit, 103).expect("两句问句收尾应当被看见");
+        assert!(block.contains("连着 2 句"), "应报出真实连击数: {block}");
+        assert!(block.contains("你自己的"), "应当要她说自己的");
+        assert!(!block.contains("确实"), "没有附和就不该提附和");
+
+        // 30 分钟后不再翻旧账
+        assert!(render(&habit, 102 + STALE_SECS + 1).is_none());
+    }
+
+    #[test]
+    fn scope_keys_stay_in_separate_namespaces() {
+        assert_ne!(Scope::Group(123).key(), Scope::Private(123).key());
+    }
+}

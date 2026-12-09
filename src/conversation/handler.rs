@@ -347,6 +347,9 @@ fn finish_private_reply(user_id: u64, user_message: &str, reply: &str) {
     crate::person_info::relationship::record_interaction(user_id);
     crate::reply_effect::record_reply(0, user_id, reply, None);
     crate::working_memory::mark_replied(0, user_id);
+
+    // 私聊同样数一数：一对一最容易被问句带着走
+    crate::mind::voice_habits::observe(crate::mind::voice_habits::Scope::Private(user_id), reply);
     crate::activity::check_bot_message(user_id, reply);
 
     // 后处理任务不阻塞，放入后台线程
@@ -828,6 +831,9 @@ fn finish_group_reply(group_id: u64, primary: u64, utterances: &[GroupUtterance]
     // ── 社会世界模型：她的话挂进最热线程——
     //    她下一眼能看见自己刚说过什么，并由此开始观察有没有人接她的话 ──
     crate::mind::social::record_bot_speech(group_id, reply);
+
+    // ── 她自己的说话形状：连着把话头推回去、连着附和，这件事她自己得看见 ──
+    crate::mind::voice_habits::observe(crate::mind::voice_habits::Scope::Group(group_id), reply);
 
     crate::reply_effect::record_reply(group_id, primary, reply, archive_reply_id);
     crate::activity::check_bot_message(primary, reply);
