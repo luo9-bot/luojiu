@@ -39,7 +39,6 @@ pub(crate) mod log_files;
 pub(crate) mod logging;
 pub(crate) mod memory;
 pub(crate) mod mind;
-#[cfg(feature = "plugin")]
 pub(crate) mod notice;
 pub(crate) mod person_info;
 pub(crate) mod personal_tasks;
