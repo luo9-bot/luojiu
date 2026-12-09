@@ -6,6 +6,7 @@ pub(crate) mod drift;
 pub(crate) mod handler;
 pub(crate) mod history;
 pub(crate) mod interruption;
+pub(crate) mod observe;
 pub(crate) mod perception;
 pub(crate) mod turn;
 

@@ -1,3 +1,4 @@
+use super::working_memory::insert_working_memory;
 use super::*;
 
 /// schema 必须包含所有表。

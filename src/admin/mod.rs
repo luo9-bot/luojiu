@@ -3,6 +3,9 @@ mod commitments_api;
 mod config_api;
 mod emotion_api;
 mod handlers;
+mod memory_api;
+mod prompts_api;
+mod sticker_api;
 mod log_api;
 mod reminder_api;
 mod ui;
@@ -141,7 +144,7 @@ fn route(request: &mut Request) -> Response<std::io::Cursor<Vec<u8>>> {
     if method == Method::Get && url.starts_with("/api/sticker/image/") {
         let segs_local = path_segments(url.split('?').next().unwrap_or(&url));
         if let Some(hash) = segs_local.get(3).copied() {
-            return handlers::handle_sticker_image(hash);
+            return sticker_api::handle_sticker_image(hash);
         }
         return err(400, "hash required");
     }
@@ -172,9 +175,9 @@ fn route(request: &mut Request) -> Response<std::io::Cursor<Vec<u8>>> {
     let api_segs = &segs[1..]; // 去掉 "api"
 
     match api_segs.first() {
-        Some(&"memory") => handlers::handle_memory(&method, &api_segs[1..], &body),
+        Some(&"memory") => memory_api::handle_memory(&method, &api_segs[1..], &body),
         Some(&"mind") => handlers::handle_mind(&method, &api_segs[1..], &body),
-        Some(&"working-memory") => handlers::handle_working_memory(&method, &api_segs[1..], &body),
+        Some(&"working-memory") => memory_api::handle_working_memory(&method, &api_segs[1..], &body),
         Some(&"backups") => handlers::handle_backups(&method, &api_segs[1..], &body),
         Some(&"emotion") => emotion_api::handle_emotion(&method, &api_segs[1..]),
         Some(&"blocklist") => handlers::handle_blocklist(&method, &api_segs[1..], &body),
@@ -192,12 +195,12 @@ fn route(request: &mut Request) -> Response<std::io::Cursor<Vec<u8>>> {
         Some(&"audit") => handlers::handle_audit(),
         Some(&"anti-injection") => handlers::handle_anti_injection(&method, &api_segs[1..]),
         Some(&"conversations") => handlers::handle_conversations(&method, &api_segs[1..]),
-        Some(&"prompts") => handlers::handle_prompts(&method, &api_segs[1..], &body),
+        Some(&"prompts") => prompts_api::handle_prompts(&method, &api_segs[1..], &body),
         Some(&"config") => config_api::handle_config(&method, &api_segs[1..], &body),
         Some(&"quota") => handlers::handle_quota(&method, &api_segs[1..]),
         Some(&"sticker") => match api_segs.get(1).copied() {
-            Some(hash) if method == Method::Post => handlers::handle_sticker_toggle(hash),
-            _ if method == Method::Get => handlers::handle_sticker(),
+            Some(hash) if method == Method::Post => sticker_api::handle_sticker_toggle(hash),
+            _ if method == Method::Get => sticker_api::handle_sticker(),
             _ => err(405, "method not allowed"),
         },
         Some(&"dashboard") => handlers::handle_dashboard(),

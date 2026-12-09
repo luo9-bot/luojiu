@@ -8,7 +8,7 @@
 
 use super::{
     API_USAGE_KEEP, ApiUsage, ApiUsageByPrompt, DbError, PerUserState, SingletonState,
-    WORKING_MEMORY_KEEP, db, insert_working_memory,
+    WORKING_MEMORY_KEEP, db, working_memory::insert_working_memory,
 };
 
 /// 一次性迁移：把旧的 `blocklist.json` 并入状态库
