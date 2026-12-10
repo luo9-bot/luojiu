@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use tracing::warn;
 
 use crate::config;
-use crate::util;
+use crate::util::{self, JsonFile};
 
 /// 日记容量上限：索引里的条目数（她的日记不删，但给 admin 一次量级警告线）
 const MAX_ENTRIES: usize = 20_000;
@@ -41,25 +41,15 @@ fn month_md(date: &str) -> PathBuf {
     dir().join(format!("{month}.md"))
 }
 
+/// 索引文件：以文件为唯一真相，读写都走 `util::json` 的唯一实现
+static INDEX: JsonFile = JsonFile::new(index_path, "diary");
+
 fn load_index() -> Vec<DiaryEntry> {
-    let Ok(content) = fs::read_to_string(index_path()) else {
-        return Vec::new();
-    };
-    serde_json::from_str(&content).unwrap_or_else(|e| {
-        warn!(error = %e, "diary: 索引解析失败，按空处理");
-        Vec::new()
-    })
+    INDEX.load()
 }
 
 fn save_index(entries: &[DiaryEntry]) {
-    match serde_json::to_string_pretty(entries) {
-        Ok(json) => {
-            if let Err(e) = crate::util::atomic_write(index_path(), json) {
-                warn!(error = %e, "diary: 索引落盘失败");
-            }
-        }
-        Err(e) => warn!(error = %e, "diary: 索引序列化失败"),
-    }
+    INDEX.save(&entries);
 }
 
 /// 写入一批日记（睡前整理调用）

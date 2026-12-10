@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// 记忆重要性
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -45,21 +45,10 @@ fn group_user_path(group_id: u64, user_id: u64) -> PathBuf {
 }
 
 // ── 文件 I/O ────────────────────────────────────────────────────
-
-fn load_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
-    match fs::read_to_string(path) {
-        Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
-        Err(_) => T::default(),
-    }
-}
-
-fn save_json<T: serde::Serialize>(path: &PathBuf, data: &T) {
-    if let Ok(json) = serde_json::to_string_pretty(data)
-        && let Err(error) = crate::util::atomic_write(path, json.as_bytes())
-    {
-        tracing::warn!(error = %error, "状态写盘失败");
-    }
-}
+//
+// 读写都走 `crate::util` 的唯一实现。这里原先自带的 `load_json`/`save_json`
+// 与其它六处逐字相同，只是解析失败时更安静（连 warn 都没有）——
+// 重复的不是代码，是失败时的行为。
 
 /// 单用户记忆文件
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -70,21 +59,19 @@ pub(crate) struct MemoryFile {
 // ── CRUD ────────────────────────────────────────────────────────
 
 pub(crate) fn load_user_memory(user_id: u64) -> MemoryFile {
-    load_json(&user_path(user_id))
+    crate::util::load_at(&user_path(user_id), "memory")
 }
 
 pub(crate) fn save_user_memory(user_id: u64, mem: &MemoryFile) {
-    let path = user_path(user_id);
-    save_json(&path, mem);
+    crate::util::save_at(&user_path(user_id), "memory", mem);
 }
 
 pub(crate) fn load_group_user_memory(group_id: u64, user_id: u64) -> MemoryFile {
-    load_json(&group_user_path(group_id, user_id))
+    crate::util::load_at(&group_user_path(group_id, user_id), "memory")
 }
 
 pub(crate) fn save_group_user_memory(group_id: u64, user_id: u64, mem: &MemoryFile) {
-    let path = group_user_path(group_id, user_id);
-    save_json(&path, mem);
+    crate::util::save_at(&group_user_path(group_id, user_id), "memory", mem);
 }
 
 /// 初始化：创建存储目录

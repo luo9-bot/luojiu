@@ -9,26 +9,11 @@ fn keyword_cooldown_path() -> std::path::PathBuf {
     crate::config::data_dir().join("recent_keywords.json")
 }
 
-fn load_keyword_map() -> std::collections::HashMap<String, u64> {
-    let path = keyword_cooldown_path();
-    match std::fs::read_to_string(&path) {
-        Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
-        Err(_) => std::collections::HashMap::new(),
-    }
-}
-
-fn save_keyword_map(map: &std::collections::HashMap<String, u64>) {
-    let path = keyword_cooldown_path();
-    if let Ok(json) = serde_json::to_string_pretty(map)
-        && let Err(error) = crate::util::atomic_write(path, json.as_bytes())
-    {
-        tracing::warn!(error = %error, "状态写盘失败");
-    }
-}
+type KeywordCooldowns = std::collections::HashMap<String, u64>;
 
 fn is_keyword_on_cooldown(user_id: u64, keyword: &str) -> bool {
     let key = format!("{}:{}", user_id, keyword);
-    let map = load_keyword_map();
+    let map: KeywordCooldowns = crate::util::load_at(&keyword_cooldown_path(), "recent_keywords");
     if let Some(ts) = map.get(&key) {
         return crate::util::now_secs().saturating_sub(*ts) < KEYWORD_COOLDOWN_SECS;
     }
@@ -38,11 +23,12 @@ fn is_keyword_on_cooldown(user_id: u64, keyword: &str) -> bool {
 fn mark_keyword_extracted(user_id: u64, keyword: &str) {
     let key = format!("{}:{}", user_id, keyword);
     let now = crate::util::now_secs();
-    let mut map = load_keyword_map();
+    let mut map: KeywordCooldowns =
+        crate::util::load_at(&keyword_cooldown_path(), "recent_keywords");
     map.insert(key, now);
     // 清理过期条目
     map.retain(|_, ts| now.saturating_sub(*ts) < KEYWORD_COOLDOWN_SECS);
-    save_keyword_map(&map);
+    crate::util::save_at(&keyword_cooldown_path(), "recent_keywords", &map);
 }
 
 fn looks_ephemeral(message: &str) -> bool {

@@ -1,6 +1,6 @@
 # 逐文件源码索引
 
-下面列出当前工作树中 `src/` 的 159 个 Rust 生产文件、`frontend/src/` 的 29 个视图与 `App.vue`（测试函数不纳入说明）。体量变化时以 `rg --files` 为准；先按目录阅读，再用 `rg` 反查调用关系。
+下面列出当前工作树中 `src/` 的 164 个 Rust 生产文件、`frontend/src/` 的 29 个视图与 `App.vue`（测试函数不纳入说明）。体量变化时以 `rg --files` 为准；先按目录阅读，再用 `rg` 反查调用关系。
 
 ## 根与基础
 
@@ -43,7 +43,7 @@
 | `mind` | `mod.rs` 组合出口；`stream.rs` 意识流；`sensation.rs` 感官；`wake.rs` 回神/睡前整理；`diary.rs` 日记；`persons.rs` 人物档案；`recall.rs` 联想；`social/mod.rs` 社会世界模型（`observe.rs` 观察、`score.rs` 门控打分、`context.rs` 感官注入、`tests.rs` 单测）；`security.rs` 滤壳审计；`wish.rs` 愿望；`foraging.rs` 信息觅食；`style.rs` 风格；`self_model.rs` 自我认识；`voice_habits.rs` 说话形状的自观察；`growth_lab.rs` 门控/回复的实验记录；`archive.rs` 行为档案 |
 | `person_info` | `mod.rs` 事实提取；`store.rs` 档案存取；`relationship.rs` 关系维度与事件 |
 | `archive` | `mod.rs` 工作记忆和长期记忆归档 |
-| `db` | `schema.sql` 表/索引；`mod.rs` SQLite 访问、迁移、审计、快照；`conversation.rs` 私聊历史；`reminder.rs` 提醒；`working_memory.rs` 工作记忆；`usage.rs` API 用量；`legacy.rs` 旧 JSON 迁移 |
+| `db` | `schema.sql` 表/索引；`mod.rs` SQLite 访问、迁移、审计、快照；`conversation.rs` 私聊历史；`reminder.rs` 提醒；`working_memory.rs` 工作记忆；`usage.rs` API 用量；`state_json.rs` 单行状态 JSON 读写的唯一实现；`legacy.rs` 旧 JSON 迁移 |
 
 ## 安全、发送与辅助
 
@@ -68,7 +68,7 @@
 | --- | --- |
 | `state` | `shared.rs` 跨线程状态；`local.rs` 本地状态；`mod.rs` 出口 |
 | `runtime` | `mod.rs` 出口；`reply_dedup.rs` 回复去重 |
-| `config` | `structs.rs` 全部配置类型；`init.rs` 初始化；`access.rs` 读写/热重载；`mod.rs` 出口 |
+| `config` | `structs.rs` 配置根类型与领域结构；`structs/defaults.rs` 全部 `default_*`；`structs/surface.rs` 视觉/Embedding/风格/文案/日志/后台；`init.rs` 初始化；`access.rs` 读写/热重载；`mod.rs` 出口 |
 | `reply_effect` | `mod.rs` 观察入口；`scoring.rs` ASI/窗口/Judge；`store.rs` 效果存储 |
 | `admin` | `mod.rs` tiny_http 路由/认证；`handlers.rs` 归档/备份/配额/审计/心灵；`config_api.rs` 配置；`memory_api.rs` 记忆与工作记忆；`sticker_api.rs` 表情包；`prompts_api.rs` Prompt；`emotion_api.rs` 情绪；`reminder_api.rs` 提醒；`commitments_api.rs` 承诺；`log_api.rs` 日志读取；`backup.rs` 备份/恢复；`ui.rs` 嵌入 HTML |
 

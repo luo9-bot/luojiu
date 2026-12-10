@@ -54,31 +54,20 @@ impl Default for CognitiveBiases {
 /// `cognitive_state.json`，双方各自"读整份 → 改自己那一半 → 写回整份"，
 /// 交错写入会整段抹掉对方刚做的改动。分表后这个失败模式不存在了。
 pub(crate) fn load_biases() -> CognitiveBiases {
-    let stored = crate::db::db().singleton_state(crate::db::SingletonState::CognitiveBiases);
-    match stored {
-        Ok(Some(json)) => serde_json::from_str(&json).unwrap_or_default(),
-        Ok(None) => CognitiveBiases::default(),
-        Err(error) => {
-            tracing::warn!(%error, "cognitive_biases: 读取失败，按默认值处理");
-            CognitiveBiases::default()
-        }
-    }
+    crate::db::read_singleton(
+        crate::db::SingletonState::CognitiveBiases,
+        "cognitive_biases",
+        CognitiveBiases::default,
+    )
 }
 
 /// 保存认知偏差（只写自己那一行）
 pub(crate) fn save_biases(biases: &CognitiveBiases) {
-    let json = match serde_json::to_string(biases) {
-        Ok(json) => json,
-        Err(error) => {
-            tracing::warn!(%error, "cognitive_biases: 序列化失败，未写入");
-            return;
-        }
-    };
-    if let Err(error) =
-        crate::db::db().set_singleton_state(crate::db::SingletonState::CognitiveBiases, &json)
-    {
-        tracing::warn!(%error, "cognitive_biases: 写库失败");
-    }
+    crate::db::write_singleton(
+        crate::db::SingletonState::CognitiveBiases,
+        "cognitive_biases",
+        biases,
+    );
 }
 
 /// 情绪到效价的映射（用于情绪一致性偏差）。

@@ -6,10 +6,41 @@
 //!
 //! 全部逻辑只读旧文件、只写状态库；没有回头写旧格式的路径。
 
+use std::path::{Path, PathBuf};
+
 use super::{
     API_USAGE_KEEP, ApiUsage, ApiUsageByPrompt, DbError, PerUserState, SingletonState,
     WORKING_MEMORY_KEEP, db, working_memory::insert_working_memory,
 };
+
+/// 读一份旧文件；文件不存在时返回 `None`（迁移无事可做）
+///
+/// 读失败必须**报错**而不是当成"没有旧文件"：把一个读不了的旧数据当成已迁移，
+/// 等于下次启动时把用户的黑名单/情绪/档案静默丢掉。
+fn read_legacy(dir: &Path, name: &str) -> Result<Option<(PathBuf, String)>, DbError> {
+    let path = dir.join(name);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(&path)
+        .map_err(|error| DbError::Open(format!("读取 {}: {error}", path.display())))?;
+    Ok(Some((path, raw)))
+}
+
+/// 把已导入的旧文件改名成 `.json.migrated`
+///
+/// 改名失败不致命（数据已经在库里），但下次启动会再导入一次——
+/// 所以每个迁移的写入都按"已有记录不覆盖"处理，重复导入是幂等的。
+fn archive_legacy(path: &Path) {
+    let archived = path.with_extension("json.migrated");
+    if let Err(error) = std::fs::rename(path, &archived) {
+        tracing::warn!(
+            %error,
+            path = %path.display(),
+            "db: 旧文件已导入，但改名失败（下次启动会再导入一次，结果幂等）"
+        );
+    }
+}
 
 /// 一次性迁移：把旧的 `blocklist.json` 并入状态库
 ///
@@ -20,13 +51,9 @@ pub(crate) fn migrate_legacy_blocklist() -> Result<usize, DbError> {
     let Some(dir) = crate::config::try_data_dir() else {
         return Ok(0);
     };
-    let legacy = dir.join("blocklist.json");
-    if !legacy.exists() {
+    let Some((legacy, raw)) = read_legacy(&dir, "blocklist.json")? else {
         return Ok(0);
-    }
-
-    let raw = std::fs::read_to_string(&legacy)
-        .map_err(|e| DbError::Open(format!("读取 {}: {e}", legacy.display())))?;
+    };
     let ids: Vec<u64> = serde_json::from_str(&raw).unwrap_or_default();
 
     let db = db();
@@ -37,13 +64,7 @@ pub(crate) fn migrate_legacy_blocklist() -> Result<usize, DbError> {
         }
     }
 
-    let archived = legacy.with_extension("json.migrated");
-    if let Err(error) = std::fs::rename(&legacy, &archived) {
-        tracing::warn!(
-            %error,
-            "db: 黑名单已导入，但旧文件改名失败（下次启动会再导入一次，结果幂等）"
-        );
-    }
+    archive_legacy(&legacy);
     if imported > 0 {
         tracing::info!(imported, "db: 已把旧 blocklist.json 导入状态库");
     }
@@ -59,13 +80,9 @@ pub(crate) fn migrate_legacy_emotion() -> Result<usize, DbError> {
     let Some(dir) = crate::config::try_data_dir() else {
         return Ok(0);
     };
-    let legacy = dir.join("emotion.json");
-    if !legacy.exists() {
+    let Some((legacy, raw)) = read_legacy(&dir, "emotion.json")? else {
         return Ok(0);
-    }
-
-    let raw = std::fs::read_to_string(&legacy)
-        .map_err(|e| DbError::Open(format!("读取 {}: {e}", legacy.display())))?;
+    };
     // 旧格式是"用户 id 字符串 → EmotionState"的一张扁平表
     let states: std::collections::HashMap<String, serde_json::Value> =
         serde_json::from_str(&raw).unwrap_or_default();
@@ -84,13 +101,7 @@ pub(crate) fn migrate_legacy_emotion() -> Result<usize, DbError> {
         imported += 1;
     }
 
-    let archived = legacy.with_extension("json.migrated");
-    if let Err(error) = std::fs::rename(&legacy, &archived) {
-        tracing::warn!(
-            %error,
-            "db: 情绪状态已导入，但旧文件改名失败（下次启动会再导入一次，结果幂等）"
-        );
-    }
+    archive_legacy(&legacy);
     if imported > 0 {
         tracing::info!(imported, "db: 已把旧 emotion.json 导入状态库");
     }
@@ -126,13 +137,9 @@ pub(crate) fn migrate_legacy_working_memory() -> Result<usize, DbError> {
     let Some(dir) = crate::config::try_data_dir() else {
         return Ok(0);
     };
-    let legacy = dir.join("working_memory.json");
-    if !legacy.exists() {
+    let Some((legacy, raw)) = read_legacy(&dir, "working_memory.json")? else {
         return Ok(0);
-    }
-
-    let raw = std::fs::read_to_string(&legacy)
-        .map_err(|e| DbError::Open(format!("读取 {}: {e}", legacy.display())))?;
+    };
     let parsed: LegacyStore = serde_json::from_str(&raw).unwrap_or_default();
 
     let db = db();
@@ -160,13 +167,7 @@ pub(crate) fn migrate_legacy_working_memory() -> Result<usize, DbError> {
         Ok(())
     })?;
 
-    let archived = legacy.with_extension("json.migrated");
-    if let Err(error) = std::fs::rename(&legacy, &archived) {
-        tracing::warn!(
-            %error,
-            "db: 工作记忆已导入，但旧文件改名失败（下次启动会再导入一次，结果幂等）"
-        );
-    }
+    archive_legacy(&legacy);
     if imported > 0 {
         tracing::info!(imported, "db: 已把旧 working_memory.json 导入状态库");
     }
@@ -224,13 +225,9 @@ pub(crate) fn migrate_legacy_api_usage() -> Result<usize, DbError> {
     let Some(dir) = crate::config::try_data_dir() else {
         return Ok(0);
     };
-    let legacy = dir.join("api_usage.json");
-    if !legacy.exists() {
+    let Some((legacy, raw)) = read_legacy(&dir, "api_usage.json")? else {
         return Ok(0);
-    }
-
-    let raw = std::fs::read_to_string(&legacy)
-        .map_err(|e| DbError::Open(format!("读取 {}: {e}", legacy.display())))?;
+    };
     let parsed: LegacyStore = serde_json::from_str(&raw).unwrap_or_default();
 
     let db = db();
@@ -265,13 +262,7 @@ pub(crate) fn migrate_legacy_api_usage() -> Result<usize, DbError> {
         imported += 1;
     }
 
-    let archived = legacy.with_extension("json.migrated");
-    if let Err(error) = std::fs::rename(&legacy, &archived) {
-        tracing::warn!(
-            %error,
-            "db: 用量记录已导入，但旧文件改名失败（下次启动会再导入一次，结果幂等）"
-        );
-    }
+    archive_legacy(&legacy);
     if imported > 0 {
         tracing::info!(imported, "db: 已把旧 api_usage.json 导入状态库");
     }
@@ -286,13 +277,9 @@ pub(crate) fn migrate_legacy_cognitive_state() -> Result<(), DbError> {
     let Some(dir) = crate::config::try_data_dir() else {
         return Ok(());
     };
-    let legacy = dir.join("cognitive_state.json");
-    if !legacy.exists() {
+    let Some((legacy, raw)) = read_legacy(&dir, "cognitive_state.json")? else {
         return Ok(());
-    }
-
-    let raw = std::fs::read_to_string(&legacy)
-        .map_err(|e| DbError::Open(format!("读取 {}: {e}", legacy.display())))?;
+    };
     let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
 
     let db = db();
@@ -312,13 +299,7 @@ pub(crate) fn migrate_legacy_cognitive_state() -> Result<(), DbError> {
         db.set_singleton_state(SingletonState::Attention, &attention.to_string())?;
     }
 
-    let archived = legacy.with_extension("json.migrated");
-    if let Err(error) = std::fs::rename(&legacy, &archived) {
-        tracing::warn!(
-            %error,
-            "db: 认知状态已导入，但旧文件改名失败（下次启动会再导入一次，结果幂等）"
-        );
-    }
+    archive_legacy(&legacy);
     Ok(())
 }
 
@@ -343,13 +324,9 @@ pub(crate) fn migrate_legacy_quota() -> Result<usize, DbError> {
     let Some(dir) = crate::config::try_data_dir() else {
         return Ok(0);
     };
-    let legacy = dir.join("quota.json");
-    if !legacy.exists() {
+    let Some((legacy, raw)) = read_legacy(&dir, "quota.json")? else {
         return Ok(0);
-    }
-
-    let raw = std::fs::read_to_string(&legacy)
-        .map_err(|e| DbError::Open(format!("读取 {}: {e}", legacy.display())))?;
+    };
     let parsed: LegacyStore = serde_json::from_str(&raw).unwrap_or_default();
 
     let db = db();
@@ -375,13 +352,7 @@ pub(crate) fn migrate_legacy_quota() -> Result<usize, DbError> {
         });
     }
 
-    let archived = legacy.with_extension("json.migrated");
-    if let Err(error) = std::fs::rename(&legacy, &archived) {
-        tracing::warn!(
-            %error,
-            "db: 配额记录已导入，但旧文件改名失败（下次启动会再导入一次，结果幂等）"
-        );
-    }
+    archive_legacy(&legacy);
     if imported > 0 {
         tracing::info!(imported, "db: 已把旧 quota.json 导入状态库");
     }
@@ -406,12 +377,9 @@ pub(crate) fn migrate_legacy_per_user_files() -> Result<usize, DbError> {
             PerUserState::Relationship,
         ),
     ] {
-        let legacy = dir.join(file);
-        if !legacy.exists() {
+        let Some((legacy, raw)) = read_legacy(&dir, file)? else {
             continue;
-        }
-        let raw = std::fs::read_to_string(&legacy)
-            .map_err(|e| DbError::Open(format!("读取 {}: {e}", legacy.display())))?;
+        };
         let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
         let Some(entries) = parsed.get(collection).and_then(|value| value.as_object()) else {
             continue;
@@ -430,14 +398,7 @@ pub(crate) fn migrate_legacy_per_user_files() -> Result<usize, DbError> {
             imported += 1;
         }
 
-        let archived = legacy.with_extension("json.migrated");
-        if let Err(error) = std::fs::rename(&legacy, &archived) {
-            tracing::warn!(
-                %error,
-                file,
-                "db: 已导入，但旧文件改名失败（下次启动会再导入一次，结果幂等）"
-            );
-        }
+        archive_legacy(&legacy);
     }
 
     if imported > 0 {

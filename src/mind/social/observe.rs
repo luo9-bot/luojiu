@@ -162,7 +162,7 @@ pub(crate) fn observe_event(
                     TranscriptLine {
                         speaker: user_id,
                         name,
-                        text: clamp_text(&text_core),
+                        text: util::truncate_chars(&text_core, CLAMP_CHARS),
                         is_bot: false,
                     },
                 );
@@ -202,7 +202,7 @@ pub(crate) fn observe_event(
                 transcript: vec![TranscriptLine {
                     speaker: user_id,
                     name,
-                    text: clamp_text(&text_core),
+                    text: util::truncate_chars(&text_core, CLAMP_CHARS),
                     is_bot: false,
                 }],
                 unanswered: None,
@@ -222,7 +222,7 @@ pub(crate) fn observe_event(
     {
         thread.unanswered = Some(Question {
             from: user_id,
-            text: clamp_text(&text_core),
+            text: util::truncate_chars(&text_core, CLAMP_CHARS),
         });
     }
 }

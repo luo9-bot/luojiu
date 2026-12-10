@@ -22,8 +22,11 @@ use crate::util::MutexExt;
 mod conversation;
 pub(crate) mod legacy;
 mod reminder;
+mod state_json;
 mod usage;
 mod working_memory;
+
+pub(crate) use state_json::{read_singleton, read_user, write_singleton, write_user};
 
 pub(crate) use working_memory::{WORKING_MEMORY_KEEP, WorkingMemoryRow};
 

@@ -167,14 +167,7 @@ impl Default for Relationship {
 ///
 /// 关系按用户一行存在状态库里（原先在 `relationships.json` 的一整张 map 里）。
 fn load_relationship(user_id: u64) -> Option<Relationship> {
-    match crate::db::db().per_user_state(crate::db::PerUserState::Relationship, user_id) {
-        Ok(Some(json)) => serde_json::from_str(&json).ok(),
-        Ok(None) => None,
-        Err(error) => {
-            tracing::warn!(%error, user_id, "relationship: 读取失败");
-            None
-        }
-    }
+    crate::db::read_user(crate::db::PerUserState::Relationship, user_id, "relationship")
 }
 
 /// 获取或初始化关系
@@ -193,20 +186,12 @@ pub(crate) fn get_relationship(user_id: u64) -> Relationship {
 
 /// 保存关系（单行 UPSERT）
 pub(crate) fn save_relationship(rel: &Relationship) {
-    let json = match serde_json::to_string(rel) {
-        Ok(json) => json,
-        Err(error) => {
-            tracing::warn!(%error, user_id = rel.user_id, "relationship: 序列化失败，未写入");
-            return;
-        }
-    };
-    if let Err(error) = crate::db::db().set_per_user_state(
+    crate::db::write_user(
         crate::db::PerUserState::Relationship,
         rel.user_id,
-        &json,
-    ) {
-        tracing::warn!(%error, user_id = rel.user_id, "relationship: 写库失败");
-    }
+        "relationship",
+        rel,
+    );
 }
 
 /// 记录一次交互，更新关系动力学

@@ -223,7 +223,10 @@ fn file_fact(segment: &Segment) -> String {
                 .and_then(file_name_like)
         });
     match name {
-        Some(name) => format!("[文件「{}」]", truncate_chars(&name, FILE_NAME_CHARS)),
+        Some(name) => format!(
+            "[文件「{}」]",
+            crate::util::truncate_with_ellipsis(&name, FILE_NAME_CHARS)
+        ),
         None => "[文件]".to_string(),
     }
 }
@@ -358,16 +361,7 @@ fn perceive(raw: &str, lookup: &dyn Fn(u64) -> Option<String>) -> String {
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    truncate_chars(&collapsed, MAX_PERCEIVED_CHARS)
-}
-
-/// 按字符（不是字节）截断，中文不会被切坏
-fn truncate_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let kept: String = text.chars().take(max).collect();
-    format!("{kept}…")
+    crate::util::truncate_with_ellipsis(&collapsed, MAX_PERCEIVED_CHARS)
 }
 
 #[cfg(test)]

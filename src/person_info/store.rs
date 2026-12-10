@@ -23,30 +23,17 @@ pub(crate) struct PersonProfile {
 
 /// 读一个用户的档案
 pub(crate) fn load_profile(user_id: u64) -> Option<PersonProfile> {
-    match crate::db::db().per_user_state(PerUserState::Person, user_id) {
-        Ok(Some(json)) => serde_json::from_str(&json).ok(),
-        Ok(None) => None,
-        Err(error) => {
-            tracing::warn!(%error, user_id, "person_info: 读取失败");
-            None
-        }
-    }
+    crate::db::read_user(PerUserState::Person, user_id, "person_info")
 }
 
 /// 写一个用户的档案
 pub(crate) fn save_profile(profile: &PersonProfile) {
-    let json = match serde_json::to_string(profile) {
-        Ok(json) => json,
-        Err(error) => {
-            tracing::warn!(%error, user_id = profile.user_id, "person_info: 序列化失败，未写入");
-            return;
-        }
-    };
-    if let Err(error) =
-        crate::db::db().set_per_user_state(PerUserState::Person, profile.user_id, &json)
-    {
-        tracing::warn!(%error, user_id = profile.user_id, "person_info: 写库失败");
-    }
+    crate::db::write_user(
+        PerUserState::Person,
+        profile.user_id,
+        "person_info",
+        profile,
+    );
 }
 
 /// 单用户档案的读改写

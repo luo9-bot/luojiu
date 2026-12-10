@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tracing::{debug, warn};
+use tracing::debug;
 
 use crate::config;
 use crate::mind::recall::{STOPWORDS, topic_overlap};
@@ -227,28 +227,16 @@ fn social_path(group_id: u64) -> PathBuf {
 }
 
 /// 从磁盘读一份状态（缺失/损坏按空处理）
+///
+/// 路径按群派生，所以走 `util::load_at` 而不是 `JsonFile`（后者绑死一个路径）；
+/// 语义与其它状态文件一致：缺失按空、解析失败留一条带 label 的 warn。
 fn load_state_from_disk(group_id: u64) -> SocialState {
-    let Ok(content) = fs::read_to_string(social_path(group_id)) else {
-        return SocialState::default();
-    };
-    match serde_json::from_str::<SocialState>(&content) {
-        Ok(state) => state,
-        Err(e) => {
-            warn!(group_id, error = %e, "social: 状态解析失败，按空处理");
-            SocialState::default()
-        }
-    }
+    util::load_at(&social_path(group_id), "social")
 }
 
 /// 落盘一份状态（原子写：临时文件 → fsync → rename，中断可恢复）
 fn save_state_to_disk(group_id: u64, state: &SocialState) {
-    let Ok(json) = serde_json::to_string(state) else {
-        warn!(group_id, "social: 状态序列化失败");
-        return;
-    };
-    if let Err(e) = crate::util::atomic_write(social_path(group_id), json) {
-        warn!(group_id, error = %e, "social: 状态落盘失败");
-    }
+    util::save_at(&social_path(group_id), "social", state);
 }
 
 /// 拿到某群的内存状态句柄：无则从磁盘惰性加载
@@ -326,9 +314,7 @@ fn question_targets_bot(q: &Question, self_qq: u64, bot_name: &str) -> bool {
 }
 
 /// 转述文本上限：线程里只需要最近的话
-fn clamp_text(text: &str) -> String {
-    text.chars().take(60).collect()
-}
+const CLAMP_CHARS: usize = 60;
 
 /// bond 的无向 key 归一化：(小 uid, 大 uid)
 fn bond_key(a: u64, b: u64) -> (u64, u64) {
@@ -420,7 +406,7 @@ pub(crate) struct SpeakScoreInput<'a> {
 /// 并以此为锚点开始观察"有没有人接她的话"。
 /// 群里没有活跃线程时不强行建线（那段话由意识流承担）。
 pub(crate) fn record_bot_speech_in(state: &mut SocialState, text: &str, bot_name: &str, now: u64) {
-    let clipped = clamp_text(text);
+    let clipped = util::truncate_chars(text, CLAMP_CHARS);
     if clipped.is_empty() {
         return;
     }

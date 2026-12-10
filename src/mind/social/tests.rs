@@ -501,7 +501,7 @@ fn purge_removes_every_trace() {
 }
 
 #[test]
-fn clamp_text_limits_length() {
+fn transcript_clamp_limits_length() {
     let long = "啊".repeat(200);
-    assert_eq!(clamp_text(&long).chars().count(), 60);
+    assert_eq!(util::truncate_chars(&long, CLAMP_CHARS).chars().count(), 60);
 }

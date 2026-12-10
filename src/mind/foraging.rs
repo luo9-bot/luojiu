@@ -12,11 +12,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::config;
-use crate::util;
+use crate::util::{self, CachedJson};
 
 /// 深读一次最多翻多少条
 const CATCH_UP_LIMIT: usize = 30;
@@ -32,48 +31,30 @@ struct UnreadState {
     last_read_at: u64,
 }
 
-static UNREAD: Mutex<Option<HashMap<u64, UnreadState>>> = Mutex::new(None);
+/// 未读状态：进程内缓存 + 落盘。主循环只改内存（[flush] 才写盘）。
+static UNREAD: CachedJson<HashMap<u64, UnreadState>> = CachedJson::new(foraging_path, "foraging");
 
 fn foraging_path() -> PathBuf {
     config::data_dir().join("mind").join("foraging.json")
 }
 
-fn load_state() -> HashMap<u64, UnreadState> {
-    let Ok(content) = fs::read_to_string(foraging_path()) else {
-        return HashMap::new();
-    };
-    serde_json::from_str(&content).unwrap_or_else(|e| {
-        warn!(error = %e, "foraging: 未读状态解析失败，按空处理");
-        HashMap::new()
-    })
-}
-
 fn with_state<R>(f: impl FnOnce(&mut HashMap<u64, UnreadState>) -> R) -> R {
-    let mut guard = UNREAD.lock().unwrap_or_else(|e| e.into_inner());
-    let map = guard.get_or_insert_with(load_state);
-    f(map)
+    UNREAD.with_mut(f)
 }
 
 /// 把未读状态落盘（周期检查调用；深读后也会调用）
 pub(crate) fn flush() {
-    let snapshot = with_state(|state| state.clone());
+    let snapshot = UNREAD.load();
     if snapshot.is_empty() {
         return;
     }
     if let Some(parent) = foraging_path().parent()
         && let Err(e) = fs::create_dir_all(parent)
     {
-        warn!(error = %e, "foraging: 创建目录失败");
+        tracing::warn!(error = %e, "foraging: 创建目录失败");
         return;
     }
-    match serde_json::to_string(&snapshot) {
-        Ok(json) => {
-            if let Err(e) = crate::util::atomic_write(foraging_path(), json) {
-                warn!(error = %e, "foraging: 未读状态落盘失败");
-            }
-        }
-        Err(e) => warn!(error = %e, "foraging: 未读状态序列化失败"),
-    }
+    UNREAD.store(&snapshot);
 }
 
 /// 主线程记账：这个群又有一条消息经过（纯内存，零 IO）

@@ -6,14 +6,13 @@
 //! 免打扰时段内所有到期想起静默挂起，晨间首次回神一并处理。
 
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::{debug, info, warn};
 
 use crate::config;
-use crate::util;
+use crate::util::{self, JsonFile};
 use crate::voice::WakeTurn;
 
 /// 意图堆存储路径
@@ -135,27 +134,15 @@ fn wake_path() -> PathBuf {
 
 static STORE_LOCK: Mutex<()> = Mutex::new(());
 
+/// 意图堆：以文件为唯一真相（`STORE_LOCK` 保证读改写原子）
+static PLANS: JsonFile = JsonFile::new(wake_path, "wake");
+
 fn load_plans() -> Vec<WakePlan> {
-    let Ok(content) = fs::read_to_string(wake_path()) else {
-        return Vec::new();
-    };
-    match serde_json::from_str::<Vec<WakePlan>>(&content) {
-        Ok(plans) => plans,
-        Err(e) => {
-            warn!(error = %e, "wake: 意图堆解析失败，按空处理");
-            Vec::new()
-        }
-    }
+    PLANS.load()
 }
 
 fn save_plans(plans: &[WakePlan]) {
-    let Ok(json) = serde_json::to_string_pretty(plans) else {
-        warn!("wake: 意图堆序列化失败");
-        return;
-    };
-    if let Err(e) = crate::util::atomic_write(wake_path(), json) {
-        warn!(error = %e, "wake: 意图堆落盘失败");
-    }
+    PLANS.save(&plans);
 }
 
 /// 挂起一个想起

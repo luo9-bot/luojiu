@@ -24,7 +24,6 @@ pub(crate) fn init() {
     store::init();
     vector_store::init();
     retrieval::vector::init_query_cache();
-    ops_log::init();
 }
 
 /// 语义检索记忆：双路检索 + 无状态遗忘曲线 + 后置图门控 + 自适应阈值 + 智能回退

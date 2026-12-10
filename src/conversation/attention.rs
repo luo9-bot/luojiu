@@ -93,30 +93,16 @@ pub(crate) fn interrupt_flow(state: &mut AttentionState, new_topic: &str) {
 
 /// 加载注意力状态（读自己那一行）
 pub(crate) fn load_attention() -> AttentionState {
-    match crate::db::db().singleton_state(crate::db::SingletonState::Attention) {
-        Ok(Some(json)) => serde_json::from_str(&json).unwrap_or_default(),
-        Ok(None) => AttentionState::new(),
-        Err(error) => {
-            tracing::warn!(%error, "attention: 读取失败，按新状态处理");
-            AttentionState::new()
-        }
-    }
+    crate::db::read_singleton(
+        crate::db::SingletonState::Attention,
+        "attention",
+        AttentionState::new,
+    )
 }
 
 /// 保存注意力状态（只写自己那一行）
 ///
 /// 原先它与认知偏差共用一个 JSON、各自读改写整份，交错写入会互相抹掉。
 pub(crate) fn save_attention(state: &AttentionState) {
-    let json = match serde_json::to_string(state) {
-        Ok(json) => json,
-        Err(error) => {
-            tracing::warn!(%error, "attention: 序列化失败，未写入");
-            return;
-        }
-    };
-    if let Err(error) =
-        crate::db::db().set_singleton_state(crate::db::SingletonState::Attention, &json)
-    {
-        tracing::warn!(%error, "attention: 写库失败");
-    }
+    crate::db::write_singleton(crate::db::SingletonState::Attention, "attention", state);
 }

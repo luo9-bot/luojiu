@@ -1,9 +1,9 @@
-use crate::util::MutexExt;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use tracing::debug;
+
+use crate::util::{self, CachedJson};
 
 const MAX_ENTRIES: usize = 1000;
 
@@ -18,34 +18,11 @@ pub(crate) struct OpsLogEntry {
     pub detail: String,
 }
 
-static OPS_LOG: Mutex<Option<VecDeque<OpsLogEntry>>> = Mutex::new(None);
+/// 进程内缓存 + 落盘（首次访问惰性读盘，不需要显式 init）
+static OPS_LOG: CachedJson<VecDeque<OpsLogEntry>> = CachedJson::new(log_path, "memory_ops_log");
 
 fn log_path() -> PathBuf {
     crate::config::data_dir().join("memory_ops_log.json")
-}
-
-fn load_from_disk() -> VecDeque<OpsLogEntry> {
-    let path = log_path();
-    match std::fs::read_to_string(&path) {
-        Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
-        Err(_) => VecDeque::new(),
-    }
-}
-
-fn save_to_disk(log: &VecDeque<OpsLogEntry>) {
-    let path = log_path();
-    if let Ok(json) = serde_json::to_string_pretty(log)
-        && let Err(error) = crate::util::atomic_write(path, json.as_bytes())
-    {
-        tracing::warn!(error = %error, "状态写盘失败");
-    }
-}
-
-/// 初始化：从磁盘加载日志
-pub(crate) fn init() {
-    let loaded = load_from_disk();
-    let mut guard = OPS_LOG.lock_recover();
-    *guard = Some(loaded);
 }
 
 /// 记录一条内存操作日志
@@ -68,37 +45,32 @@ pub(crate) fn record(
         detail: detail.to_string(),
     };
 
-    let mut guard = OPS_LOG.lock_recover();
-    let log = guard.get_or_insert_with(VecDeque::new);
-    log.push_back(entry);
-    // 超出上限时移除最旧的
-    while log.len() > MAX_ENTRIES {
-        log.pop_front();
-    }
+    // 只改内存；超出上限时移除最旧的
+    let snapshot = OPS_LOG.with_mut(|log| {
+        log.push_back(entry);
+        while log.len() > MAX_ENTRIES {
+            log.pop_front();
+        }
+        log.clone()
+    });
     // 异步持久化（不阻塞调用方）
-    let snapshot: VecDeque<OpsLogEntry> = log.clone();
-    drop(guard);
     crate::logging::spawn(move || {
-        save_to_disk(&snapshot);
+        util::save_at(&log_path(), "memory_ops_log", &snapshot);
     });
     debug!(operation, user_id, group_id, "ops_log: recorded");
 }
 
 /// 获取最近 N 条日志
+///
+/// 从尾部取。早先这里读的是 `as_slices().0`——环形缓冲一旦绕回，
+/// 那是**前半段**而不是全部内容，取"最近 500 条"会静默返回更旧的条目。
 pub(crate) fn get_logs(limit: Option<usize>) -> Vec<OpsLogEntry> {
-    let guard = OPS_LOG.lock_recover();
-    let log = guard.as_ref().map(|l| l.as_slices().0).unwrap_or_default();
+    let log = OPS_LOG.load();
     let n = limit.unwrap_or(500).min(log.len());
-    // 返回最近 n 条（从尾部取）
-    log[log.len() - n..].to_vec()
+    log.iter().skip(log.len() - n).cloned().collect()
 }
 
-/// 清空日志
+/// 清空日志（内存与磁盘一起）
 pub(crate) fn clear() {
-    let mut guard = OPS_LOG.lock_recover();
-    if let Some(log) = guard.as_mut() {
-        log.clear();
-    }
-    drop(guard);
-    save_to_disk(&VecDeque::new());
+    OPS_LOG.store(&VecDeque::new());
 }

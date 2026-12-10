@@ -62,6 +62,25 @@ pub(crate) fn strip_cq_codes(text: &str) -> String {
     out.trim().to_string()
 }
 
+/// 按字符（不是字节）截断，中文不会被切坏
+///
+/// 按字节截断会把一个汉字切成半个 UTF-8 序列，那是 `String` 层面不可能出现、
+/// 但 `&str[..n]` 会直接 panic 的事故。
+pub(crate) fn truncate_chars(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
+/// 按字符截断，**只有真的超长才**补省略号
+///
+/// "短文本也被加一个…"会让读者以为后面还有内容；判据放在这一处，
+/// 免得每个调用点自己写一遍 `if text.chars().count() <= max`。
+pub(crate) fn truncate_with_ellipsis(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    format!("{}…", truncate_chars(text, max))
+}
+
 /// 这段文本有没有点她的名字
 ///
 /// 纯字符串判据；`bot_name` 为空时恒为假（没配名字的实例不该"处处被点名"）。
@@ -170,5 +189,18 @@ mod tests {
     fn cache_key_lowercases_ascii_without_touching_chinese() {
         assert_eq!(normalize_cache_key("Rust 怎么装"), "rust 怎么装");
         assert_eq!(normalize_cache_key("猫"), "猫");
+    }
+
+    /// 按字符截断：中文不会被切成半个，没超长就不加省略号
+    #[test]
+    fn truncation_counts_characters_not_bytes() {
+        let text = "洛玖今天有点累";
+        assert_eq!(truncate_chars(text, 3), "洛玖今");
+        assert_eq!(truncate_with_ellipsis(text, 3), "洛玖今…");
+        assert_eq!(
+            truncate_with_ellipsis(text, text.chars().count()),
+            text,
+            "没超长时不该多出一个省略号"
+        );
     }
 }

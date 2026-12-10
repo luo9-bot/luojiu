@@ -4,7 +4,6 @@
 //! 包括：观点漂移、自然遗忘、联想跳跃。
 
 use serde::{Deserialize, Serialize};
-use std::fs;
 use tracing::debug;
 
 use crate::config;
@@ -63,20 +62,11 @@ fn state_path() -> std::path::PathBuf {
 }
 
 fn load_state() -> UnpredictabilityState {
-    let path = state_path();
-    match fs::read_to_string(&path) {
-        Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
-        Err(_) => UnpredictabilityState::default(),
-    }
+    crate::util::load_at(&state_path(), "unpredictability")
 }
 
 fn save_state(state: &UnpredictabilityState) {
-    let path = state_path();
-    if let Ok(json) = serde_json::to_string_pretty(state)
-        && let Err(error) = crate::util::atomic_write(path, json.as_bytes())
-    {
-        tracing::warn!(error = %error, "状态写盘失败");
-    }
+    crate::util::save_at(&state_path(), "unpredictability", state);
 }
 
 /// 每日遗忘扫描

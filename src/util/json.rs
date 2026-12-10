@@ -48,6 +48,23 @@ fn persist<T: Serialize>(path: &Path, label: &str, value: &T) {
     }
 }
 
+/// 按路径读一份状态
+///
+/// 本仓**唯一**的 JSON 读入口：路径由调用方给（按用户、按群、按天派生），
+/// 语义固定为"缺失按空、解析失败留痕后按空"。
+pub(crate) fn load_at<T: Default + DeserializeOwned>(path: &Path, label: &str) -> T {
+    load_or_default(path, label)
+}
+
+/// 按路径落盘
+///
+/// 本仓**唯一**的 JSON 写入口：原子写 + 失败留痕。调用方自己拿
+/// `to_string_pretty`/`atomic_write` 拼一遍，就会在"失败被 `.ok()` 吞掉"和
+/// "失败留 warn"之间各选一半——那是七份实现的由来，不是风格差异。
+pub(crate) fn save_at<T: Serialize>(path: &Path, label: &str, value: &T) {
+    persist(path, label, value);
+}
+
 /// 以文件为唯一真相的状态：每次读都读盘
 ///
 /// 给 `wish` / `personal_tasks` 这类"状态必须立刻在磁盘上成立"的模块用；
@@ -63,11 +80,11 @@ impl JsonFile {
     }
 
     pub(crate) fn load<T: Default + DeserializeOwned>(&self) -> T {
-        load_or_default(&(self.path)(), self.label)
+        load_at(&(self.path)(), self.label)
     }
 
     pub(crate) fn save<T: Serialize>(&self, value: &T) {
-        persist(&(self.path)(), self.label, value);
+        save_at(&(self.path)(), self.label, value);
     }
 }
 
@@ -122,6 +139,17 @@ impl<T: Clone + Default + Serialize + DeserializeOwned> CachedJson<T> {
         };
         persist(&(self.path)(), self.label, &snapshot);
         result
+    }
+
+    /// 只改内存、不落盘
+    ///
+    /// 给"每条消息都改、攒到周期节拍才写盘"的状态用（未读数、操作日志）：
+    /// [`Self::update`] 每次都落盘，放在 1ms 主循环上等于每条消息一次磁盘写。
+    /// 什么时候把内存里的这份状态写到磁盘，由调用方决定。
+    pub(crate) fn with_mut<R>(&self, change: impl FnOnce(&mut T) -> R) -> R {
+        let mut guard = self.cell().lock_recover();
+        let state = guard.get_or_insert_with(|| load_or_default(&(self.path)(), self.label));
+        change(state)
     }
 
     fn cell(&self) -> &Mutex<Option<T>> {

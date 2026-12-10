@@ -251,6 +251,6 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 
 ## 文件统计
 
-- Rust 源文件：154（`git ls-files 'src/**/*.rs'` 的口径，含本轮新增的 `notice.rs`）
+- Rust 源文件：164（`git ls-files --cached --others --exclude-standard 'src/*.rs' 'src/**/*.rs'` 的口径，含 `src/config/structs/` 与 `src/db/state_json.rs`）
 - 配置结构体字段：200+
 - 数据持久化文件：JSON 格式，存储在 `data_dir()`

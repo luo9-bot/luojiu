@@ -252,38 +252,23 @@ impl SerializableCorrelator {
     }
 }
 
+// 读写都走 `crate::util` 的唯一实现；这里只留带类型的存取口，
+// 让调用点读得懂"这张表是什么"，而不是各自抄一遍读写五步。
+
 fn load_behaviors() -> HashMap<u64, UserBehavior> {
-    let path = behaviors_path();
-    match std::fs::read_to_string(&path) {
-        Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
-        Err(_) => HashMap::new(),
-    }
+    crate::util::load_at(&behaviors_path(), "behavior")
 }
 
 fn save_behaviors(map: &HashMap<u64, UserBehavior>) {
-    let path = behaviors_path();
-    if let Ok(json) = serde_json::to_string_pretty(map)
-        && let Err(error) = crate::util::atomic_write(path, json.as_bytes())
-    {
-        tracing::warn!(error = %error, "状态写盘失败");
-    }
+    crate::util::save_at(&behaviors_path(), "behavior", map);
 }
 
 fn load_correlators() -> HashMap<u64, SerializableCorrelator> {
-    let path = correlators_path();
-    match std::fs::read_to_string(&path) {
-        Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
-        Err(_) => HashMap::new(),
-    }
+    crate::util::load_at(&correlators_path(), "correlators")
 }
 
 fn save_correlators(map: &HashMap<u64, SerializableCorrelator>) {
-    let path = correlators_path();
-    if let Ok(json) = serde_json::to_string_pretty(map)
-        && let Err(error) = crate::util::atomic_write(path, json.as_bytes())
-    {
-        tracing::warn!(error = %error, "状态写盘失败");
-    }
+    crate::util::save_at(&correlators_path(), "correlators", map);
 }
 
 /// 获取用户行为记录（可变引用）— 按需加载，修改后写回磁盘
