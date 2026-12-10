@@ -176,7 +176,10 @@ pub(crate) fn perceive_batch_message(group_id: u64, user_id: u64, message: &str,
 /// "她读到的那句话"，不必知道图片与 CQ 码的存在。
 pub(crate) fn perceive_private_message(user_id: u64, message: &str) -> String {
     let (descriptions, text_only) = perceive_images(user_id, message);
-    let ai_message = compose_perception(&descriptions, &text_only);
+    // 私聊此前没走归一：markdown、@ 与消息段原样进了 prompt。群聊怎么读，私聊就怎么读。
+    let normalized =
+        crate::conversation::perception::normalize(&text_only, &|qq| resolve_name(qq, 0));
+    let ai_message = compose_perception(&descriptions, &normalized);
     // 表情包是语气不是信息：只有普通图片才沉淀记忆
     if !crate::sticker::is_sticker_cq(message) {
         remember_images(user_id, 0, &descriptions);

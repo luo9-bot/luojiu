@@ -53,15 +53,8 @@ pub(crate) fn handle_group_msg(
     // ── 自身消息处理：记录到工作记忆，但不触发回复 ──
     let self_qq = config::get().self_qq;
     if self_qq > 0 && user_id == self_qq {
-        let text_only = crate::vision::strip_image_cq(trimmed);
-        crate::working_memory::record_bot_reply(
-            group_id,
-            if text_only.is_empty() {
-                "[图片]"
-            } else {
-                &text_only
-            },
-        );
+        // 她自己发出去的话也是消息：同样按段转写，@ 只留号码
+        crate::working_memory::record_bot_reply(group_id, &perception::brief(trimmed));
         debug!(user_id, group_id, "self message recorded to working memory");
         return;
     }
@@ -188,45 +181,19 @@ pub(crate) fn handle_group_msg(
     }
 
     // ── 记录用户交互 + 情绪分析 + 工作记忆 (无论是否回复) ──
-    // 去除图片 CQ 码后再做情绪分析和工作记忆记录
-    let text_only = crate::vision::strip_image_cq(trimmed);
-    crate::emotion::analyze_user_message(user_id, &text_only);
-    let entry_id = crate::working_memory::record(
-        group_id,
-        user_id,
-        if text_only.is_empty() {
-            "[图片]"
-        } else {
-            &text_only
-        },
-        false,
-    );
+    // 先按消息段转写成她读得懂的话：语音、文件、转发、卡片都留得下形状，
+    // CQ 参数（file key、图片链接）不进工作记忆。
+    let perceived = perception::brief(trimmed);
+    crate::emotion::analyze_user_message(user_id, &perceived);
+    let entry_id = crate::working_memory::record(group_id, user_id, &perceived, false);
 
     // ── 训练数据留档：人类说话语料（防注入放行的才进库） ──
     let archive_name =
         crate::person_info::get_identity_label(user_id, group_id).unwrap_or_default();
-    crate::mind::archive::record_message(
-        group_id,
-        user_id,
-        &archive_name,
-        if text_only.is_empty() {
-            "[图片]"
-        } else {
-            &text_only
-        },
-    );
+    crate::mind::archive::record_message(group_id, user_id, &archive_name, &perceived);
 
     // ── 社会世界模型：这条消息改变群里的势（纯内存观察，主循环零 IO） ──
-    crate::mind::social::observe_message(
-        group_id,
-        user_id,
-        if text_only.is_empty() {
-            "[图片]"
-        } else {
-            &text_only
-        },
-        entry_id,
-    );
+    crate::mind::social::observe_message(group_id, user_id, &perceived, entry_id);
 
     // ── 概率式中断记账：她正在生成回复时又来了新消息 ──
     crate::conversation::interruption::note_arrival(group_id);
@@ -238,7 +205,7 @@ pub(crate) fn handle_group_msg(
     crate::person_info::register_person(user_id);
 
     // ── 回复效果追踪：观察后续消息 ──
-    crate::reply_effect::observe_message(group_id, user_id, &text_only);
+    crate::reply_effect::observe_message(group_id, user_id, &perceived);
 
     // ── 表情包自动注册（仅表情包，非普通图片）──
     if trimmed.contains("[CQ:image,") {

@@ -1,19 +1,25 @@
-//! CQ 码归一：把 QQ 富文本还原成她读得懂的话
+//! CQ 码归一：把 QQ 富文本按消息段还原成她读得懂的话
 //!
-//! 群里大量消息不是纯文本：`/今日运势`、`/今日猪猪` 这类机器人回复裹在
-//! `[CQ:markdown,…]` 里，`@` 是 HTML 转义的 `&#91;@名字&#93;` 加一个
-//! `mqqapi://markdown/mention?at_tinyid=数字` 链接，还夹着图片链接与代码块。
+//! 群里大量消息不是纯文本：`/今日运势` 这类机器人回复裹在 `[CQ:markdown,…]` 里，
+//! `@` 是 HTML 转义的 `&#91;@名字&#93;` 加一个 `mqqapi://markdown/mention?at_tinyid=数字`
+//! 链接；语音、文件、合并转发、卡片、引用回复则各自是一段结构化消息段。
 //!
-//! 只有 `[CQ:image,…]` 被剥掉过，其余原样进了她的 prompt：实测这类消息
-//! **平均 727 字符、最长 1242 字符**，全是 markup。她看到的不是"谁 @ 了谁"，
-//! 而是一坨转义字符与 URL——日志里"你@的是谁啊 看半天没看懂"、
-//! "@的人都不认识"就是这么来的。
+//! 此前这里只认识 `[CQ:image,…]`，其余段**连同参数整块丢掉**：一条纯语音消息
+//! 归一成空串，被上层兜底写成 `[图片]`——工作记忆与留档里，语音就是图片。
+//! 她读不到"对方发了文件 / 转发了记录 / 在回一条消息"，只剩下图片这一种"非文本"。
 //!
-//! 这里做三件事：
-//! - **解出 @ 的对象**：`at_tinyid` / `[CQ:at,qq=]` 都还原成 `@名字`
-//!   （名字由调用方提供，见 `resolve_mentions`）
-//! - **解码转义**：`&#91;` → `[`、`&amp;` → `&` 等
-//! - **剥掉 markup 噪声**：图片/视频/转发码、api 链接、代码块、markdown 标记
+//! 现在按消息段转写（`luo9_sdk::segment::from_cq`）：文本照读，`@` 还原成人名，
+//! 每一种段都留下一个人名级的事实（`[语音]`、`[文件「周报.pdf」]`、`[聊天记录]`、
+//! `[卡片]`、`[回复]`……）。未来的 NapCat 段类型也不会消失——未知段留 `[类型名]`，
+//! 类型名受 SDK 的 CQ 解析约束（字母、数字、下划线），不会被消息正文伪造。
+//!
+//! 段里的 URL、file key、rkey 一律不进她的感知：只留"是什么"，不留参数。
+//!
+//! 归一顺序固定：先取出 markdown 的正文，再按 CQ 码切段，最后清装饰。
+//! 反过来会把正文里被转义的方括号当成真的消息段。
+
+use luo9_sdk::segment::{Segment, from_cq};
+use serde_json::Value;
 
 /// 归一后的感知文本与它的字符数上限
 ///
@@ -93,33 +99,6 @@ fn mention_label(qq: Option<u64>, lookup: &dyn Fn(u64) -> Option<String>) -> Str
     }
 }
 
-/// 把两种提及形态统一换成 `@名字`
-///
-/// - `mqqapi://markdown/mention` 的 `at_tinyid` 是**权威** QQ 号：
-///   比同一条消息里的显示名可靠（显示名可能带后缀、表情、被截断）
-/// - 普通 `[CQ:at,qq=N]`（干净客户端发来的纯文本 @）
-fn resolve_mentions(content: &str, lookup: &dyn Fn(u64) -> Option<String>) -> String {
-    resolve_cq_at(&resolve_markdown_mentions(content, lookup), lookup)
-}
-
-/// 把 `[CQ:at,qq=N]` 换成 `@名字`
-fn resolve_cq_at(text: &str, lookup: &dyn Fn(u64) -> Option<String>) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("[CQ:at,qq=") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + "[CQ:at,qq=".len()..];
-        let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
-        let Some(end) = after.find(']') else {
-            out.push_str(&rest[start..]);
-            return out;
-        };
-        out.push_str(&mention_label(digits.parse().ok(), lookup));
-        rest = &after[end + 1..];
-    }
-    out.push_str(rest);
-    out
-}
 
 /// 把一段 markdown 正文里的"提及"替换成 `@名字`
 fn resolve_markdown_mentions(content: &str, lookup: &dyn Fn(u64) -> Option<String>) -> String {
@@ -142,41 +121,151 @@ fn resolve_markdown_mentions(content: &str, lookup: &dyn Fn(u64) -> Option<Strin
     out
 }
 
-/// 从 `[CQ:markdown,content=…]` 里取出 content 字段的值
-///
-/// CQ 参数之间用逗号分隔，但 content 本身可以含逗号，所以按首个逗号
-/// 定位起点、用**最后一个** `]` 之前的内容作终点（这里拿到的已经是
-/// 剥掉外层方括号的整段）。
-fn markdown_content(body: &str) -> Option<&str> {
-    let start = body.find("content=")? + "content=".len();
-    Some(&body[start..])
-}
+/// 文件名最多展示的字符数：`[文件「…」]` 是给她看的，不是给日志看的
+const FILE_NAME_CHARS: usize = 24;
 
-/// 剥掉非文本 CQ 码，但把 markdown 的 content 取出来继续处理
+/// markdown 段的开头。它的 `content` 可以含逗号，所以不能按参数切分。
+const MARKDOWN_OPEN: &str = "[CQ:markdown,";
+
+/// 占位符的词头：与 [`segment_fact`] 生成的文字保持一致，
+/// 供"这条消息有没有可聊的内容"这类判定使用。
+const PLACEHOLDER_PREFIXES: &[&str] = &[
+    "图片", "语音", "视频", "文件", "聊天记录", "卡片", "表情", "回复", "骰子", "猜拳", "戳一戳",
+];
+
+/// 把 `[CQ:markdown,content=…]` 换回它的正文（其余参数丢掉）
 ///
-/// `[CQ:image,…]` → `[图片]`（保留"这里有张图"这个事实，视觉描述由别处补）；
-/// `[CQ:markdown,content=…]` → 只保留 content，其余参数丢掉；
-/// 其它（video/file/forward/json…）连同参数一起丢掉。
-///
-/// 只管"外壳"，人名解析在后面的 [`resolve_mentions`] 里做。
-fn strip_non_text_cq(text: &str) -> String {
+/// CQ 参数以逗号分隔，但 markdown 的 content 本身可以含逗号，所以这里
+/// 从 `content=` 一直取到这段 CQ 码的闭合方括号。先取出正文再切消息段，
+/// 正文里嵌套的 `[CQ:image,…]` 才不会把外层参数切断。
+fn unwrap_markdown(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) = rest.find("[CQ:") {
+    while let Some(start) = rest.find(MARKDOWN_OPEN) {
         out.push_str(&rest[..start]);
         let after = &rest[start..];
         let Some(end) = after.find(']') else {
-            // 没有闭合括号：整段丢弃，避免把半截 CQ 码当正文
+            out.push_str(after);
             return out;
         };
-        let body = &after["[CQ:".len()..end];
-        if after.starts_with("[CQ:image,") {
-            out.push_str("[图片]");
-        } else if let Some(content) = markdown_content(body) {
-            // markdown 里可能还有别的 CQ 码（图片等），递归清一遍
-            out.push_str(&strip_non_text_cq(content));
+        if let Some(pos) = after[..end].find("content=") {
+            out.push_str(&after[pos + "content=".len()..end]);
         }
         rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 单个消息段的转写：只说"这是什么"，参数一个不落
+///
+/// 未知段返回 `[类型名]`——NapCat 新增段类型时她至少知道那里有个东西，
+/// 而不是连同一条消息的其余部分一起看丢。
+fn segment_fact(segment: &Segment, lookup: &dyn Fn(u64) -> Option<String>) -> String {
+    match segment.kind.as_str() {
+        "text" => {
+            let text = segment
+                .data
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            resolve_markdown_mentions(&decode_entities(text), lookup)
+        }
+        "at" => {
+            let qq = segment.data.get("qq");
+            match qq.and_then(Value::as_str) {
+                Some("all") => "@全体成员".to_string(),
+                other => mention_label(
+                    other
+                        .and_then(|value| value.parse::<u64>().ok())
+                        .or_else(|| qq.and_then(Value::as_u64)),
+                    lookup,
+                ),
+            }
+        }
+        "image" => "[图片]".to_string(),
+        "record" => "[语音]".to_string(),
+        "video" => "[视频]".to_string(),
+        "file" => file_fact(segment),
+        "forward" => "[聊天记录]".to_string(),
+        "json" | "xml" => "[卡片]".to_string(),
+        "face" | "mface" => "[表情]".to_string(),
+        "reply" => "[回复]".to_string(),
+        "dice" => "[骰子]".to_string(),
+        "rps" => "[猜拳]".to_string(),
+        "poke" => "[戳一戳]".to_string(),
+        "markdown" => {
+            // 正文里还会嵌别的段（图片、表情），递归按段转写
+            let content = segment
+                .data
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            render_segments(&from_cq(content), lookup)
+        }
+        kind => format!("[{kind}]"),
+    }
+}
+
+/// 文件段：文件名是她能理解的部分，路径、哈希、file key 都不值一提
+fn file_fact(segment: &Segment) -> String {
+    let name = segment
+        .data
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            segment
+                .data
+                .get("file")
+                .and_then(Value::as_str)
+                .and_then(file_name_like)
+        });
+    match name {
+        Some(name) => format!("[文件「{}」]", truncate_chars(&name, FILE_NAME_CHARS)),
+        None => "[文件]".to_string(),
+    }
+}
+
+/// `file` 常常是哈希或远端路径：只有看起来像文件名（带扩展名）才拿来展示
+fn file_name_like(raw: &str) -> Option<String> {
+    let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
+    let name = cleaned.rsplit(['/', '\\']).next().unwrap_or_default().trim();
+    (name.contains('.') && !name.is_empty()).then(|| name.to_string())
+}
+
+/// 段清单 → 她读得懂的一段文本
+fn render_segments(segments: &[Segment], lookup: &dyn Fn(u64) -> Option<String>) -> String {
+    let mut out = String::new();
+    for segment in segments {
+        out.push_str(&segment_fact(segment, lookup));
+    }
+    out
+}
+
+/// 去掉所有"形状占位符"后的正文
+///
+/// 只有形状没有内容的消息（纯语音、纯表情）是社交出席，但不携带话题信息：
+/// 社会世界模型据此不让它进线程模型。
+pub(crate) fn without_placeholders(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open..];
+        let Some(close) = after.find(']') else {
+            out.push_str(after);
+            return out;
+        };
+        let inner = &after[1..close];
+        if !PLACEHOLDER_PREFIXES
+            .iter()
+            .any(|prefix| inner.starts_with(prefix))
+        {
+            out.push_str(&after[..=close]);
+        }
+        rest = &after[close + 1..];
     }
     out.push_str(rest);
     out
@@ -238,23 +327,35 @@ fn remove_markdown_links(text: &str) -> String {
     out
 }
 
-/// 把一条原始群消息归一成她能读的文本
+/// 把一条原始消息归一成她能读的文本
 ///
 /// `lookup` 把 QQ 号翻成她认得的名字（`None` 表示她不认识这个人）。
 ///
-/// 顺序很重要：**先解提及，再剥 CQ 外壳**。反过来的话
-/// `[CQ:at,qq=N]` 会被当成"非文本 CQ 码"整块丢掉，她就再也看不到
-/// 谁 @ 了谁——那正是"@的人都不认识"的成因。
+/// 群聊与私聊读同一份转写：一条消息里每种段都变成一句话，参数不外泄。
 pub(crate) fn normalize(raw: &str, lookup: &dyn Fn(u64) -> Option<String>) -> String {
-    let decoded = decode_entities(raw);
-    let with_mentions = resolve_mentions(&decoded, lookup);
-    let unwrapped = strip_non_text_cq(&with_mentions);
-    let plain = strip_markup(&unwrapped);
+    perceive(raw, lookup)
+}
+
+/// 存储与统计用的简述：不查人名档案，`@` 只留号码
+///
+/// 工作记忆、留档、社会世界模型与回复效果观察拿到的都是这一份。这些调用点
+/// 在 1ms 主循环里，查 `person_info` 是磁盘查询，不能在那一拍上做；所以把
+/// "认不出是谁"写成 `@QQ号`，而不是 `@QQ号（你不认识这个人）`——后者一旦
+/// 落进记忆，她认识了对方之后也还留着。
+pub(crate) fn brief(raw: &str) -> String {
+    perceive(raw, &|qq| Some(format!("QQ{qq}")))
+}
+
+/// 两条出口共用的转写流水线
+fn perceive(raw: &str, lookup: &dyn Fn(u64) -> Option<String>) -> String {
+    let segments = from_cq(&unwrap_markdown(raw));
+    let rendered = render_segments(&segments, lookup);
+    let plain = strip_markup(&rendered);
     // 压掉多余空白（markdown 换行很多，但一句话不需要那么多行）
     let collapsed: String = plain
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty())
+        .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
     truncate_chars(&collapsed, MAX_PERCEIVED_CHARS)
@@ -358,13 +459,59 @@ mod tests {
     }
 
     #[test]
-    fn other_cq_codes_are_dropped_entirely() {
+    fn non_text_segments_keep_their_shape() {
         let out = normalize(
-            "[CQ:video,file=x,url=https://example.com/a?rkey=secret]真的",
+            "[CQ:record,file=voice.amr][CQ:video,file=x,url=https://example.com/a?rkey=secret]真的",
             &|_| None,
         );
-        assert_eq!(out, "真的");
-        assert!(!out.contains("rkey"));
+        assert_eq!(out, "[语音][视频]真的");
+        assert!(!out.contains("rkey"), "段参数不该进她的感知：{out}");
+    }
+
+    #[test]
+    fn a_voice_only_message_is_not_an_image() {
+        // 曾被上层兜底写成 [图片]：工作记忆与留档里，语音就是图片
+        assert_eq!(normalize("[CQ:record,file=abc.amr]", &|_| None), "[语音]");
+    }
+
+    #[test]
+    fn file_names_are_shown_but_hashes_are_not() {
+        assert_eq!(
+            normalize("[CQ:file,file=/tmp/a.pdf,name=周报.pdf]", &|_| None),
+            "[文件「周报.pdf」]"
+        );
+        assert_eq!(normalize("[CQ:file,file=8f2a1c9d]", &|_| None), "[文件]");
+    }
+
+    #[test]
+    fn forwarding_cards_and_replies_are_named() {
+        let out = normalize(
+            "[CQ:forward,id=9][CQ:json,data=%7B%7D][CQ:reply,id=15]在哪",
+            &|_| None,
+        );
+        assert_eq!(out, "[聊天记录][卡片][回复]在哪");
+    }
+
+    #[test]
+    fn future_segment_types_stay_visible() {
+        assert_eq!(
+            normalize("[CQ:future_segment,opaque=1]喂", &|_| None),
+            "[future_segment]喂"
+        );
+    }
+
+    #[test]
+    fn brief_keeps_the_number_instead_of_calling_a_stranger() {
+        // 存储路径不查档案：号码可核对，"不认识"会被永久写死
+        let out = brief("[CQ:at,qq=2557657882] 在吗");
+        assert_eq!(out, "@QQ2557657882 在吗");
+        assert!(!out.contains("不认识"), "{out}");
+    }
+
+    #[test]
+    fn shapes_do_not_count_as_topic_content() {
+        assert_eq!(without_placeholders("[语音][图片]哈"), "哈");
+        assert_eq!(without_placeholders("我买了[书]"), "我买了[书]");
     }
 
     #[test]

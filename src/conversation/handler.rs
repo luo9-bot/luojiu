@@ -236,12 +236,7 @@ impl GroupBatch {
 /// 和 API 决策之前写入；她不插话也仍然知道群里发生过什么。
 fn record_group_history(group_id: u64, utterances: &[GroupUtterance], max_history: usize) {
     for u in utterances {
-        let text_only = crate::vision::strip_image_cq(&u.text);
-        let stored = if text_only.is_empty() {
-            u.text.clone()
-        } else {
-            text_only
-        };
+        // u.text 已是 perceive_batch_message 的成品：消息段转写过、@ 已还原
         let identity = crate::person_info::get_identity_label(u.user_id, group_id)
             .unwrap_or_else(|| format!("[QQ:{}]", u.user_id));
         // 群聊历史同时提供稳定 QQ 身份、当前 QQ 昵称/群名片，以及 AI 已形成的认知，
@@ -250,7 +245,7 @@ fn record_group_history(group_id: u64, utterances: &[GroupUtterance], max_histor
             s.push_group_history(
                 group_id,
                 "user",
-                &format!("{} {}", identity, stored),
+                &format!("{} {}", identity, u.text),
                 max_history,
             );
         });
@@ -515,14 +510,8 @@ fn speak_and_deliver_group(
 
     // 用户消息进入各自历史（摘要压缩依赖它）
     for u in utterances {
-        let text_only = crate::vision::strip_image_cq(&u.text);
-        let stored = if text_only.is_empty() {
-            u.text.clone()
-        } else {
-            text_only
-        };
         with_shared_state(|s| {
-            s.push_context_history(group_id, u.user_id, "user", &stored, max_history);
+            s.push_context_history(group_id, u.user_id, "user", &u.text, max_history);
         });
     }
 
@@ -681,17 +670,7 @@ fn finish_group_reply(group_id: u64, primary: u64, utterances: &[GroupUtterance]
     let gid = group_id;
     let batch: Vec<(u64, String)> = utterances
         .iter()
-        .map(|u| {
-            let text_only = crate::vision::strip_image_cq(&u.text);
-            (
-                u.user_id,
-                if text_only.is_empty() {
-                    u.text.clone()
-                } else {
-                    text_only
-                },
-            )
-        })
+        .map(|u| (u.user_id, u.text.clone()))
         .collect();
 
     std::thread::spawn(move || {

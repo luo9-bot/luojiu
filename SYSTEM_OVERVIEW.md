@@ -125,6 +125,7 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 | `conversation/batch.rs` | **突发聚合**：把一段时间的话凑成一批，一次交给她看 |
 | `conversation/history.rs` | **私聊历史落盘**：重启后接回最近 72 小时的对话，遗忘时内存与状态库一起清 |
 | `conversation/context.rs` | 场景上下文：状态以第一人称体验注入 |
+| `conversation/perception.rs` | **消息段转写**：文本、@、图片、语音、文件、转发、卡片、引用逐段成句；未知段留类型名，段参数（URL / file key / rkey）不外泄 |
 | `conversation/attention.rs` | 注意力机制 |
 | `conversation/drift.rs` | **注意力漂移**：发散—回钩—短反应三层档位 |
 | `voice/mod.rs` | **语音合一**：单次 LLM 调用同时完成感知、决策（说话/沉默/表情包）和表达 |
