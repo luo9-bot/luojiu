@@ -3,6 +3,7 @@
 mod fs;
 mod http;
 mod json;
+mod jsonl;
 mod regex;
 mod sync;
 mod text;
@@ -11,6 +12,7 @@ mod time;
 pub(crate) use fs::*;
 pub(crate) use http::*;
 pub(crate) use json::*;
+pub(crate) use jsonl::*;
 pub(crate) use regex::*;
 pub(crate) use sync::*;
 pub(crate) use text::*;

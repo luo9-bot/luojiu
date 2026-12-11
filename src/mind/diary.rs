@@ -4,7 +4,6 @@
 //! 联想回忆（P2）以日记为主要语料。
 
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::path::PathBuf;
 use tracing::warn;
 
@@ -59,7 +58,7 @@ pub(crate) fn add(entries: Vec<DiaryEntry>) {
     }
     let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut index = load_index();
-    let mut md_appends: Vec<(String, String)> = Vec::new();
+    let mut md_appends: Vec<(std::path::PathBuf, String)> = Vec::new();
 
     for mut entry in entries {
         if entry.content.trim().is_empty() {
@@ -76,10 +75,10 @@ pub(crate) fn add(entries: Vec<DiaryEntry>) {
         entry.date = date.clone();
 
         let md_line = match &entry.feeling {
-            Some(f) => format!("- [{f}] {}\n", entry.content),
-            None => format!("- {}\n", entry.content),
+            Some(f) => format!("- [{f}] {}", entry.content),
+            None => format!("- {}", entry.content),
         };
-        md_appends.push((month_md(&date).to_string_lossy().to_string(), md_line));
+        md_appends.push((month_md(&date), md_line));
         index.push(entry);
     }
 
@@ -88,14 +87,8 @@ pub(crate) fn add(entries: Vec<DiaryEntry>) {
 
     // 按月 md 追加（人类可读视图）
     for (path, line) in md_appends {
-        use std::io::Write as _;
-        if let Err(e) = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .and_then(|mut f| f.write_all(line.as_bytes()))
-        {
-            warn!(error = %e, path = %path, "diary: md 追加失败");
+        if let Err(error) = util::append_line(&path, &line) {
+            warn!(%error, path = %path.display(), "diary: md 追加失败");
         }
     }
 }

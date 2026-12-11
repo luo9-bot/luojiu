@@ -3,7 +3,9 @@ mod commitments_api;
 mod config_api;
 mod emotion_api;
 mod handlers;
+mod humanity_api;
 mod memory_api;
+mod mind_api;
 mod prompts_api;
 mod sticker_api;
 mod log_api;
@@ -172,7 +174,7 @@ fn route(request: &mut Request) -> Response<std::io::Cursor<Vec<u8>>> {
 
     match api_segs.first() {
         Some(&"memory") => memory_api::handle_memory(&method, &api_segs[1..], &body),
-        Some(&"mind") => handlers::handle_mind(&method, &api_segs[1..], &body),
+        Some(&"mind") => mind_api::handle_mind(&method, &api_segs[1..], &body),
         Some(&"working-memory") => memory_api::handle_working_memory(&method, &api_segs[1..], &body),
         Some(&"backups") => handlers::handle_backups(&method, &api_segs[1..], &body),
         Some(&"emotion") => emotion_api::handle_emotion(&method, &api_segs[1..]),
@@ -200,9 +202,9 @@ fn route(request: &mut Request) -> Response<std::io::Cursor<Vec<u8>>> {
             _ => err(405, "method not allowed"),
         },
         Some(&"dashboard") => handlers::handle_dashboard(),
-        Some(&"humanity") => handlers::handle_humanity(),
+        Some(&"humanity") => humanity_api::handle_humanity(),
         Some(&"memory-ops-log") => handlers::handle_memory_ops_log(&method, &api_segs[1..]),
-        Some(&"relationships") => handlers::handle_relationships(&method, &api_segs[1..]),
+        Some(&"relationships") => humanity_api::handle_relationships(&method, &api_segs[1..]),
         Some(&"logs") => log_api::handle_logs(&method, &url),
         Some(&"commitments") => commitments_api::handle_commitments(&method),
         Some(&"reminders") => reminder_api::handle_reminders(&method, &api_segs[1..], &url),

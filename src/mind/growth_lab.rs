@@ -7,8 +7,6 @@
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::VecDeque;
-use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{OnceLock, RwLock};
 use tracing::warn;
@@ -159,38 +157,23 @@ fn sender() -> Option<&'static SyncSender<Observation>> {
         .get_or_init(|| {
             let (tx, rx) = mpsc::sync_channel::<Observation>(QUEUE_CAPACITY);
             let worker = crate::logging::spawn_named("growth-lab-observer", move || {
-                    let directory = crate::config::data_dir().join(DATASET_DIR);
-                    if let Err(error) = fs::create_dir_all(&directory) {
-                        set_worker_status("error");
-                        warn!(%error, "growth_lab: cannot create observation directory");
-                        return;
-                    }
-                    let path = directory.join(DATASET_FILE);
+                    let path = crate::config::data_dir().join(DATASET_DIR).join(DATASET_FILE);
 
-                    // Rehydrate counters once at startup. Subsequent WebUI requests use
-                    // the bounded in-memory snapshot and do not scan this file again.
+                    // 启动时把历史观测读一遍；之后的 WebUI 请求只看内存里的有界快照
                     let mut summary = Summary::default();
-                    if path.exists()
-                        && let Ok(existing) = File::open(&path)
-                    {
-                        for line in BufReader::new(existing).lines().map_while(Result::ok) {
-                            if let Ok(event) = serde_json::from_str::<Value>(&line) {
-                                summary.push(&event);
-                            }
-                        }
+                    for event in util::read_json_lines::<Value>(&path, "growth_lab") {
+                        summary.push(&event);
                     }
                     *summary_lock()
                         .write()
                         .unwrap_or_else(|poisoned| poisoned.into_inner()) = summary;
 
-                    let mut file = match OpenOptions::new().create(true).append(true).open(&path) {
-                        Ok(file) => file,
-                        Err(error) => {
-                            set_worker_status("error");
-                            warn!(%error, "growth_lab: cannot open observation dataset");
-                            return;
-                        }
-                    };
+                    // 先确认目标可追加：坏了在启动时报一次错，而不是每条观测失败一次
+                    if let Err(error) = util::ensure_appendable(&path) {
+                        set_worker_status("error");
+                        warn!(%error, path = %path.display(), "growth_lab: 观测数据集不可写");
+                        return;
+                    }
                     {
                         let mut snapshot = summary_lock()
                             .write()
@@ -199,11 +182,7 @@ fn sender() -> Option<&'static SyncSender<Observation>> {
                     }
 
                     while let Ok(observation) = rx.recv() {
-                        let write_result = serde_json::to_writer(&mut file, &observation)
-                            .map_err(std::io::Error::other)
-                            .and_then(|()| file.write_all(b"\n"))
-                            .and_then(|()| file.flush());
-                        if let Err(error) = write_result {
+                        if let Err(error) = util::append_json(&path, &observation) {
                             let mut snapshot = summary_lock()
                                 .write()
                                 .unwrap_or_else(|poisoned| poisoned.into_inner());

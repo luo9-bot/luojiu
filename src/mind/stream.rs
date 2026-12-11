@@ -110,32 +110,11 @@ pub(crate) fn push_digested(summary: impl Into<String>) {
 /// 追加一条事件到对应日期的 jsonl（append-only）
 pub(crate) fn push(event: StreamEvent) {
     let path = day_file(event.time);
-    let line = match serde_json::to_string(&event) {
-        Ok(json) => json,
-        Err(e) => {
-            warn!(error = %e, "stream: 事件序列化失败");
-            return;
-        }
-    };
-    if let Some(parent) = path.parent()
-        && let Err(e) = fs::create_dir_all(parent)
-    {
-        warn!(error = %e, "stream: 创建目录失败");
+    if let Err(error) = util::append_json(&path, &event) {
+        warn!(%error, "stream: 事件写入失败");
         return;
     }
-    // 原子性：单行追加 + 换行；进程中断最多丢最后一行
-    let mut line_with_nl = line;
-    line_with_nl.push('\n');
-    if let Err(e) = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .and_then(|mut f| std::io::Write::write_all(&mut f, line_with_nl.as_bytes()))
-    {
-        warn!(error = %e, "stream: 事件写入失败");
-    } else {
-        debug!(kind = ?event.kind, "stream: 事件已写入");
-    }
+    debug!(kind = ?event.kind, "stream: 事件已写入");
 }
 
 // ── 读取 ────────────────────────────────────────────────────────
@@ -147,21 +126,7 @@ fn read_day(secs: u64) -> Vec<StreamEvent> {
 
 /// 读取指定日期（"YYYY-MM-DD"）的全部事件（admin API 用）
 pub(crate) fn events_on_date(date: &str) -> Vec<StreamEvent> {
-    let path = stream_dir().join(format!("{date}.jsonl"));
-    let Ok(content) = fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    content
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .filter_map(|line| match serde_json::from_str::<StreamEvent>(line) {
-            Ok(event) => Some(event),
-            Err(e) => {
-                warn!(error = %e, "stream: 跳过损坏的事件行");
-                None
-            }
-        })
-        .collect()
+    util::read_json_lines(&stream_dir().join(format!("{date}.jsonl")), "stream")
 }
 
 /// 列出意识流目录下已有的日期（旧在前，admin API 用）

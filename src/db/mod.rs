@@ -19,13 +19,19 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::util::MutexExt;
 
+mod audit;
 mod conversation;
+mod emotion;
 pub(crate) mod legacy;
+mod quota;
 mod reminder;
+mod shadow;
+mod snapshot;
 mod state_json;
 mod usage;
 mod working_memory;
 
+pub(crate) use shadow::TurnShadowStat;
 pub(crate) use state_json::{read_singleton, read_user, write_singleton, write_user};
 
 pub(crate) use working_memory::{WORKING_MEMORY_KEEP, WorkingMemoryRow};
@@ -95,15 +101,6 @@ impl From<rusqlite::Error> for DbError {
     }
 }
 
-/// 一条后台操作审计
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AuditEntry {
-    pub actor: String,
-    pub command: String,
-    pub detail: String,
-    pub created_at: i64,
-}
-
 /// 状态库 schema
 ///
 /// 放在独立 `.sql` 文件里而不是 Rust 字符串字面量里：SQL 注释中的引号会
@@ -170,15 +167,6 @@ impl PerUserState {
             PerUserState::Relationship => "state",
         }
     }
-}
-
-/// 影子观测的一个形态
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TurnShadowStat {
-    pub shape: String,
-    pub total: u64,
-    /// 其中在严格 Turn 契约下会被判为不合法的次数
-    pub invalid: u64,
 }
 
 /// 一次模型调用的用量
@@ -345,141 +333,6 @@ impl Db {
         })
     }
 
-    // ── 情绪状态 ────────────────────────────────────────────────
-
-    /// 读一个用户的情绪状态原始 JSON；没有记录时返回 `None`
-    ///
-    /// 主键查询：这一步取代了"为了一个用户解析整份 `emotion.json`"。
-    pub(crate) fn emotion_state(&self, user_id: u64) -> Result<Option<String>, DbError> {
-        self.with_conn(|conn| {
-            let found = conn
-                .query_row(
-                    "SELECT state FROM emotion WHERE user_id = ?1",
-                    rusqlite::params![user_id],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?;
-            Ok(found)
-        })
-    }
-
-    /// 写入一个用户的情绪状态
-    pub(crate) fn set_emotion_state(&self, user_id: u64, state: &str) -> Result<(), DbError> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO emotion (user_id, state, updated_at) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(user_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at",
-                rusqlite::params![user_id, state, crate::util::now_secs()],
-            )?;
-            Ok(())
-        })
-    }
-
-    /// 一次写入多个用户的情绪状态（衰减批处理用）
-    ///
-    /// 放在一个事务里：一批 N 个用户要么全落盘，要么一个都不落，
-    /// 不会留下"衰减了一半"的状态。
-    pub(crate) fn set_emotion_states(&self, states: &[(u64, String)]) -> Result<(), DbError> {
-        if states.is_empty() {
-            return Ok(());
-        }
-        self.with_conn(|conn| {
-            let now = crate::util::now_secs();
-            let transaction = conn.unchecked_transaction()?;
-            {
-                let mut statement = transaction.prepare(
-                    "INSERT INTO emotion (user_id, state, updated_at) VALUES (?1, ?2, ?3)
-                     ON CONFLICT(user_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at",
-                )?;
-                for (user_id, state) in states {
-                    statement.execute(rusqlite::params![user_id, state, now])?;
-                }
-            }
-            transaction.commit()?;
-            Ok(())
-        })
-    }
-
-    pub(crate) fn emotion_user_count(&self) -> Result<usize, DbError> {
-        self.with_conn(|conn| {
-            let count: i64 =
-                conn.query_row("SELECT COUNT(*) FROM emotion", [], |row| row.get(0))?;
-            Ok(count as usize)
-        })
-    }
-
-    /// 所有用户的情绪状态（供后台列表视图）
-    pub(crate) fn all_emotion_states(&self) -> Result<Vec<(u64, String)>, DbError> {
-        self.with_conn(|conn| {
-            let mut statement =
-                conn.prepare("SELECT user_id, state FROM emotion ORDER BY user_id")?;
-            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-        })
-    }
-
-    /// 把当前库一致地快照到指定路径
-    ///
-    /// 用 SQLite 自己的 `VACUUM INTO`，**不要**直接复制 `.db` 文件：
-    /// WAL 里可能还有尚未合并的已提交数据，复制出来的快照会缺东西。
-    /// 目标路径必须不存在（这是 `VACUUM INTO` 的约束）。
-    pub(crate) fn snapshot_into(&self, path: &Path) -> Result<(), DbError> {
-        if path.exists() {
-            std::fs::remove_file(path)
-                .map_err(|e| DbError::Open(format!("清理旧快照 {}: {e}", path.display())))?;
-        }
-        let target = path
-            .to_str()
-            .ok_or_else(|| DbError::Open("快照路径不是合法 UTF-8".to_string()))?;
-        self.with_conn(|conn| {
-            conn.execute("VACUUM INTO ?1", rusqlite::params![target])?;
-            Ok(())
-        })
-    }
-
-
-    /// 用整库快照覆盖当前状态库
-    ///
-    /// 不直接覆盖 `.db` 文件：连接还开着，WAL 里可能还有未合并页，
-    /// 文件级替换会同时丢掉两边。这里用 `ATTACH` 把快照挂进来、逐表复制，
-    /// 全程在同一把写锁内完成——读方要么看到恢复前，要么看到恢复后。
-    pub(crate) fn restore_from_snapshot(&self, snapshot: &Path) -> Result<(), DbError> {
-        let target = snapshot
-            .to_str()
-            .ok_or_else(|| DbError::Open("快照路径不是合法 UTF-8".to_string()))?;
-        self.with_conn(|conn| {
-            // 逐表 DELETE/INSERT 期间外键会互相打架；恢复的是一致快照，关掉再打开
-            conn.execute_batch("PRAGMA foreign_keys = OFF")?;
-            conn.execute("ATTACH DATABASE ?1 AS snapshot", rusqlite::params![target])?;
-            let outcome = (|| -> Result<(), DbError> {
-                let tables: Vec<String> = {
-                    let mut statement = conn.prepare(
-                        "SELECT name FROM snapshot.sqlite_master \
-                         WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
-                    )?;
-                    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-                    rows.collect::<rusqlite::Result<Vec<_>>>()?
-                };
-                conn.execute_batch("BEGIN IMMEDIATE")?;
-                for table in &tables {
-                    conn.execute(&format!("DELETE FROM main.\"{table}\""), [])?;
-                    conn.execute(
-                        &format!("INSERT INTO main.\"{table}\" SELECT * FROM snapshot.\"{table}\""),
-                        [],
-                    )?;
-                }
-                conn.execute_batch("COMMIT")?;
-                Ok(())
-            })();
-            if outcome.is_err() {
-                conn.execute_batch("ROLLBACK").ok();
-            }
-            conn.execute_batch("DETACH DATABASE snapshot").ok();
-            conn.execute_batch("PRAGMA foreign_keys = ON").ok();
-            outcome
-        })
-    }
-
     // ── 进程级单例状态 ──────────────────────────────────────────
 
     /// 读某个子系统的单例状态；没有记录时返回 `None`
@@ -510,98 +363,6 @@ impl Db {
         );
         self.with_conn(|conn| {
             conn.execute(&sql, rusqlite::params![state, crate::util::now_secs()])?;
-            Ok(())
-        })
-    }
-
-    // ── 配额 ────────────────────────────────────────────────────
-
-    /// 跨天重置：日期不同则清空计数，返回是否发生了重置
-    pub(crate) fn quota_roll_day(&self, day: &str) -> Result<bool, DbError> {
-        self.with_conn(|conn| {
-            let stored: Option<String> = conn
-                .query_row("SELECT day FROM quota_meta WHERE id = 1", [], |row| {
-                    row.get(0)
-                })
-                .optional()?;
-            if stored.as_deref() == Some(day) {
-                return Ok(false);
-            }
-            let transaction = conn.unchecked_transaction()?;
-            transaction.execute("DELETE FROM quota_segment", [])?;
-            transaction.execute(
-                "INSERT INTO quota_meta (id, day) VALUES (1, ?1)
-                 ON CONFLICT(id) DO UPDATE SET day = excluded.day",
-                rusqlite::params![day],
-            )?;
-            transaction.commit()?;
-            Ok(true)
-        })
-    }
-
-    pub(crate) fn quota_segment_count(
-        &self,
-        group_id: u64,
-        segment_start: u64,
-    ) -> Result<u32, DbError> {
-        self.with_conn(|conn| {
-            let count: Option<i64> = conn
-                .query_row(
-                    "SELECT count FROM quota_segment WHERE group_id = ?1 AND segment_start = ?2",
-                    rusqlite::params![group_id, segment_start],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            Ok(count.unwrap_or(0).max(0) as u32)
-        })
-    }
-
-    /// 检查并扣减一个配额名额；返回是否允许（`false` = 本段已用尽）
-    ///
-    /// "读计数 → 比较 → 加一"必须在**一个事务**里：否则两个线程同时看到
-    /// "还剩一个名额"就会都放行。
-    pub(crate) fn quota_consume(
-        &self,
-        group_id: u64,
-        segment_start: u64,
-        max: u32,
-    ) -> Result<bool, DbError> {
-        self.with_conn(|conn| {
-            let transaction = conn.unchecked_transaction()?;
-            let current: Option<i64> = transaction
-                .query_row(
-                    "SELECT count FROM quota_segment WHERE group_id = ?1 AND segment_start = ?2",
-                    rusqlite::params![group_id, segment_start],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if current.unwrap_or(0) >= max as i64 {
-                // 未提交即返回：事务被丢弃（回滚），而这里本来也没有写入
-                return Ok(false);
-            }
-            transaction.execute(
-                "INSERT INTO quota_segment (group_id, segment_start, count) VALUES (?1, ?2, 1)
-                 ON CONFLICT(group_id, segment_start) DO UPDATE SET count = count + 1",
-                rusqlite::params![group_id, segment_start],
-            )?;
-            transaction.commit()?;
-            Ok(true)
-        })
-    }
-
-    /// 迁移用：直接写入一个段的计数（不做 +1）
-    pub(crate) fn quota_set_segment_count(
-        &self,
-        group_id: u64,
-        segment_start: u64,
-        count: u32,
-    ) -> Result<(), DbError> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO quota_segment (group_id, segment_start, count) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(group_id, segment_start) DO UPDATE SET count = excluded.count",
-                rusqlite::params![group_id, segment_start, count],
-            )?;
             Ok(())
         })
     }
@@ -678,104 +439,6 @@ impl Db {
         })
     }
 
-    // ── Turn 契约影子观测 ───────────────────────────────────────
-
-    /// 记录一次模型输出在**严格 Turn 契约**下会怎样
-    ///
-    /// 只观测、不干预：写入失败也不影响表达路径。
-    pub(crate) fn record_turn_shadow(
-        &self,
-        shape: &str,
-        valid_under_turn: bool,
-        detail: &str,
-    ) -> Result<(), DbError> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO turn_shadow (ts, shape, valid_under_turn, detail)
-                 VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![
-                    crate::util::now_secs(),
-                    shape,
-                    valid_under_turn as i64,
-                    detail
-                ],
-            )?;
-            Ok(())
-        })
-    }
-
-    /// 影子观测汇总：每个形态的次数与其中在严格契约下非法的次数
-    pub(crate) fn turn_shadow_summary(
-        &self,
-        since_ts: i64,
-    ) -> Result<Vec<TurnShadowStat>, DbError> {
-        self.with_conn(|conn| {
-            let mut statement = conn.prepare(
-                "SELECT shape,
-                        COUNT(*),
-                        COALESCE(SUM(CASE WHEN valid_under_turn = 0 THEN 1 ELSE 0 END), 0)
-                 FROM turn_shadow WHERE ts >= ?1
-                 GROUP BY shape ORDER BY COUNT(*) DESC",
-            )?;
-            let rows = statement.query_map(rusqlite::params![since_ts], |row| {
-                Ok(TurnShadowStat {
-                    shape: row.get(0)?,
-                    total: row.get::<_, i64>(1)? as u64,
-                    invalid: row.get::<_, i64>(2)? as u64,
-                })
-            })?;
-            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-        })
-    }
-
-    /// 裁剪过期的影子观测
-    pub(crate) fn prune_turn_shadow(&self, before_ts: i64) -> Result<usize, DbError> {
-        self.with_conn(|conn| {
-            let removed = conn.execute(
-                "DELETE FROM turn_shadow WHERE ts < ?1",
-                rusqlite::params![before_ts],
-            )?;
-            Ok(removed)
-        })
-    }
-
-    // ── 审计 ────────────────────────────────────────────────────
-    /// 记录一次后台/命令改动。
-    ///
-    /// 审计是"后台没有独立写路径"这句话的凭据：任何一次状态改动都能回答
-    /// "谁在什么时候改了什么"。
-    pub(crate) fn record_audit(
-        &self,
-        actor: Actor,
-        command: &str,
-        detail: &str,
-    ) -> Result<(), DbError> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO admin_audit (actor, command, detail, created_at) VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![actor.as_str(), command, detail, crate::util::now_secs()],
-            )?;
-            Ok(())
-        })
-    }
-
-    pub(crate) fn recent_audit(&self, limit: usize) -> Result<Vec<AuditEntry>, DbError> {
-        self.with_conn(|conn| {
-            let mut statement = conn.prepare(
-                "SELECT actor, command, detail, created_at FROM admin_audit
-                 ORDER BY id DESC LIMIT ?1",
-            )?;
-            let rows = statement.query_map(rusqlite::params![limit as i64], |row| {
-                Ok(AuditEntry {
-                    actor: row.get(0)?,
-                    command: row.get(1)?,
-                    detail: row.get(2)?,
-                    created_at: row.get(3)?,
-                })
-            })?;
-            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-        })
-    }
 }
 
 /// 进程级状态库

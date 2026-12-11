@@ -12,7 +12,6 @@
 //! 判断交给她，歧义由 id 消除，不再靠猜文本。
 
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::sync::Mutex;
 use tracing::{debug, info};
 
@@ -136,16 +135,11 @@ fn path_of(timeframe: Timeframe) -> std::path::PathBuf {
 }
 
 fn load(timeframe: Timeframe) -> Plan {
-    fs::read_to_string(path_of(timeframe))
-        .ok()
-        .and_then(|c| serde_json::from_str(&c).ok())
-        .unwrap_or_default()
+    crate::util::load_at(&path_of(timeframe), "schedule")
 }
 
-fn save(timeframe: Timeframe, plan: &Plan) -> std::io::Result<()> {
-    let json = serde_json::to_vec_pretty(plan)
-        .map_err(|error| std::io::Error::other(error.to_string()))?;
-    crate::util::atomic_write(path_of(timeframe), json)
+fn save(timeframe: Timeframe, plan: &Plan) -> Result<(), String> {
+    crate::util::try_save_at(&path_of(timeframe), "schedule", plan)
 }
 
 /// 当前周期标识
