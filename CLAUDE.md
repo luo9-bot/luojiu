@@ -48,7 +48,7 @@ src/
 ├── logging.rs       # 插件自有日志管线（不抢宿主全局 dispatcher）
 ├── log_files.rs     # 滚动日志文件（按 log.retention_days 清理）
 ├── maintenance.rs   # 定时维护节拍（后台线程）
-├── notice.rs        # NapCat 通知入口：主循环只转交，独立线程把"发生在她身上的事"写成感官（目前是戳一戳）
+├── notice.rs        # NapCat 通知入口：主循环只转交，独立线程把"发生在她身边的事"写成感官（戳一戳 / 撤回 / 进退群 / 禁言）
 ├── admin/           # Web 管理后台：路由在 mod.rs，API 按领域分文件
 │   ├── handlers.rs  #   归档 / 备份 / 配额 / 审计 / 心灵等路由的处理器
 │   ├── config_api.rs / memory_api.rs / prompts_api.rs / sticker_api.rs

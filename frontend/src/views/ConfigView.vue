@@ -313,6 +313,7 @@ const sections = [
   },
   { id: 'notice', label: '通知', color: 'var(--text-2)',
     fields: [
+      { key: 'notice.ambient_events', label: '群里动静也进感官', type: 'bool' },
       { key: 'notice.poke_back', label: '被戳就戳回去', type: 'bool' },
       { key: 'notice.poke_back_cooldown_secs', label: '回戳冷却(秒)', type: 'number' },
     ]

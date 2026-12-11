@@ -424,3 +424,6 @@ reminder:
 notice:
   poke_back: true
   poke_back_cooldown_secs: 30
+  # 群里的动静也写成感官：撤回、进退群、禁言——她在听的会话里才会记
+  # 关掉后只留戳一戳；被禁言 / 被踢出群这种关于她自己的事不受此开关影响
+  ambient_events: true

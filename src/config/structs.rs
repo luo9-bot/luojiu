@@ -303,6 +303,10 @@ pub(crate) struct NoticeConfig {
     /// 同一会话两次回戳的最小间隔（秒）：防止互相戳成刷屏
     #[serde(default = "default_poke_back_cooldown")]
     pub poke_back_cooldown_secs: u64,
+    /// 群里的动静（撤回 / 进退群 / 禁言）也写成感官；关掉只留戳一戳。
+    /// 关于她自己的事（被禁言、被踢出群）不看这个开关。
+    #[serde(default = "default_true")]
+    pub ambient_events: bool,
 }
 
 fn default_poke_back_cooldown() -> u64 {
@@ -314,6 +318,7 @@ impl Default for NoticeConfig {
         Self {
             poke_back: default_true(),
             poke_back_cooldown_secs: default_poke_back_cooldown(),
+            ambient_events: true,
         }
     }
 }
