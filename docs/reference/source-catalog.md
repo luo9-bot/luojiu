@@ -1,6 +1,6 @@
 # 逐文件源码索引
 
-下面列出当前工作树中 `src/` 的 164 个 Rust 生产文件、`frontend/src/` 的 29 个视图与 `App.vue`（测试函数不纳入说明）。体量变化时以 `rg --files` 为准；先按目录阅读，再用 `rg` 反查调用关系。
+下面列出当前工作树中 `src/` 的 166 个 Rust 生产文件、`frontend/src/` 的 30 个视图与 `App.vue`（测试函数不纳入说明）。体量变化时以 `rg --files` 为准；先按目录阅读，再用 `rg` 反查调用关系。
 
 ## 根与基础
 
@@ -14,6 +14,7 @@
 | `src/tracking.rs` | API 调用/Token 追踪辅助 |
 | `src/logging.rs` | 插件自有日志管线：Dispatch 只装本线程，绝不设置进程全局订阅 |
 | `src/log_files.rs` | 滚动日志保留：按 mtime 清理过期文件，文件名白名单与读路径共用 |
+| `src/request.rs` | 好友申请与群邀请：`Kind`/`Entry`/`Ledger`、附言剥 CQ + 滤壳、台账落盘、NapCat 决策 |
 
 ## 消息与体验
 
@@ -70,7 +71,7 @@
 | `runtime` | `mod.rs` 出口；`reply_dedup.rs` 回复去重 |
 | `config` | `structs.rs` 配置根类型与领域结构；`structs/defaults.rs` 全部 `default_*`；`structs/surface.rs` 视觉/Embedding/风格/文案/日志/后台；`init.rs` 初始化；`access.rs` 读写/热重载；`mod.rs` 出口 |
 | `reply_effect` | `mod.rs` 观察入口；`scoring.rs` ASI/窗口/Judge；`store.rs` 效果存储 |
-| `admin` | `mod.rs` tiny_http 路由/认证；`handlers.rs` 归档/备份/配额/审计/心灵；`config_api.rs` 配置；`memory_api.rs` 记忆与工作记忆；`sticker_api.rs` 表情包；`prompts_api.rs` Prompt；`emotion_api.rs` 情绪；`reminder_api.rs` 提醒；`commitments_api.rs` 承诺；`log_api.rs` 日志读取；`backup.rs` 备份/恢复；`ui.rs` 嵌入 HTML |
+| `admin` | `mod.rs` tiny_http 路由/认证；`handlers.rs` 归档/备份/配额/审计/心灵；`config_api.rs` 配置；`memory_api.rs` 记忆与工作记忆；`sticker_api.rs` 表情包；`prompts_api.rs` Prompt；`emotion_api.rs` 情绪；`reminder_api.rs` 提醒；`commitments_api.rs` 承诺；`requests_api.rs` 好友申请与群邀请；`log_api.rs` 日志读取；`backup.rs` 备份/恢复；`ui.rs` 嵌入 HTML |
 
 ## 前端文件
 

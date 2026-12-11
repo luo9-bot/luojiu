@@ -46,6 +46,7 @@ pub(crate) mod prompt;
 pub(crate) mod quota;
 pub(crate) mod reminder;
 pub(crate) mod reply_effect;
+pub(crate) mod request;
 pub(crate) mod runtime;
 pub(crate) mod schedule;
 #[cfg(feature = "plugin")]
@@ -302,6 +303,9 @@ fn run_plugin() {
     // NapCat 通知（被戳……）：主循环只转交，解析与回戳都在这个线程上
     notice::start();
 
+    // 好友申请与群邀请：同样只转交，滤壳、入流、落台账都在这个线程上
+    request::start();
+
     // 初始化配额系统
     quota::init();
 
@@ -411,19 +415,21 @@ fn run_plugin() {
     // **整个循环从未开始**，而外部只看到日志里一条 panic——既不知道
     // 哪些能力可用，也无法重试（见 .docs/counter-world-design.md §1.2）。
     // 现在失败是一个具名的可观测状态：逐主题记录，然后空转。
-    let (msg_sub, task_sub, ver_sub, notice_sub) = match (
+    let (msg_sub, task_sub, ver_sub, notice_sub, request_sub) = match (
         Bus::topic("luo9_message").subscribe(),
         Bus::topic("luo9_task").subscribe(),
         Bus::topic("luo9_version").subscribe(),
         Bus::topic("luo9_notice").subscribe(),
+        Bus::topic("luo9_request").subscribe(),
     ) {
-        (Ok(msg), Ok(task), Ok(ver), Ok(notice)) => (msg, task, ver, notice),
-        (msg, task, ver, notice) => {
+        (Ok(msg), Ok(task), Ok(ver), Ok(notice), Ok(request)) => (msg, task, ver, notice, request),
+        (msg, task, ver, notice, request) => {
             error!(
                 message_topic = msg.is_ok(),
                 task_topic = task.is_ok(),
                 version_topic = ver.is_ok(),
                 notice_topic = notice.is_ok(),
+                request_topic = request.is_ok(),
                 "plugin: 消息总线订阅失败，业务能力不可用"
             );
             idle_loop();
@@ -433,6 +439,7 @@ fn run_plugin() {
     let task_topic = Bus::topic("luo9_task");
     let ver_topic = Bus::topic("luo9_version");
     let notice_topic = Bus::topic("luo9_notice");
+    let request_topic = Bus::topic("luo9_request");
 
     loop {
         if let Some(json) = msg_topic.pop(msg_sub)
@@ -468,6 +475,11 @@ fn run_plugin() {
         // 通知只在主循环里做一次非阻塞转交：真正的活在工作线程
         if let Some(json) = notice_topic.pop(notice_sub) {
             notice::handoff(&json);
+        }
+
+        // 好友申请与群邀请同理：转交即返回，不在 1ms tick 上碰网络与磁盘
+        if let Some(json) = request_topic.pop(request_sub) {
+            request::handoff(&json);
         }
 
         conversation::batch::process_expired_batches();
