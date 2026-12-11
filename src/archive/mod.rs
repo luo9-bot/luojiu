@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use std::fs;
 
 fn archive_path() -> std::path::PathBuf {
     crate::config::data_dir().join("archive.json")
@@ -32,22 +31,16 @@ pub(crate) struct ArchiveStore {
     pub long_term: Vec<ArchivedLongTermMemory>,
 }
 
+/// 归档状态文件：路径固定，读写都走 `util::json` 的唯一实现
+static ARCHIVE: crate::util::JsonFile = crate::util::JsonFile::new(archive_path, "archive");
+
 impl ArchiveStore {
     fn load() -> Self {
-        let path = archive_path();
-        match fs::read_to_string(&path) {
-            Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
-            Err(_) => Self::default(),
-        }
+        ARCHIVE.load()
     }
 
     fn save(&self) {
-        let path = archive_path();
-        if let Ok(json) = serde_json::to_string_pretty(self)
-            && let Err(error) = crate::util::atomic_write(path, json.as_bytes())
-        {
-            tracing::warn!(error = %error, "状态写盘失败");
-        }
+        ARCHIVE.save(self);
     }
 }
 

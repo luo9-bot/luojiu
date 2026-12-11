@@ -7,7 +7,6 @@
 //! 被动模式消耗 rate×0.1，主动发言消耗 rate×1.5。
 
 use serde::{Deserialize, Serialize};
-use std::fs;
 use tracing::debug;
 
 use crate::config;
@@ -63,23 +62,17 @@ fn battery_path() -> std::path::PathBuf {
     config::data_dir().join("social_battery.json")
 }
 
+/// 电量状态文件：路径固定，读写都走 `util::json` 的唯一实现
+static BATTERY: crate::util::JsonFile = crate::util::JsonFile::new(battery_path, "social_battery");
+
 /// 加载电量状态
 pub(crate) fn load() -> SocialBattery {
-    let path = battery_path();
-    match fs::read_to_string(&path) {
-        Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
-        Err(_) => SocialBattery::default(),
-    }
+    BATTERY.load()
 }
 
 /// 保存电量状态
 pub(crate) fn save(battery: &SocialBattery) {
-    let path = battery_path();
-    if let Ok(json) = serde_json::to_string_pretty(battery)
-        && let Err(error) = crate::util::atomic_write(path, json.as_bytes())
-    {
-        tracing::warn!(error = %error, "状态写盘失败");
-    }
+    BATTERY.save(battery);
 }
 
 /// 每分钟更新一次电量（由定时器驱动）

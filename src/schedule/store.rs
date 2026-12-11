@@ -451,10 +451,7 @@ fn push_history_path() -> std::path::PathBuf {
 /// 记一笔计划状态变更，供管理页回看
 pub(crate) fn record_activity_log(item: &PlanItem, completed: bool) {
     let path = push_history_path();
-    let mut history: Vec<serde_json::Value> = fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let mut history: Vec<serde_json::Value> = crate::util::load_at(&path, "push_history");
     history.push(serde_json::json!({
         "time": crate::util::now_secs(),
         "kind": format!("{}计划{}", item.timeframe.label(), if completed { "完成" } else { "取消完成" }),
@@ -463,19 +460,12 @@ pub(crate) fn record_activity_log(item: &PlanItem, completed: bool) {
     if history.len() > 200 {
         history.drain(0..history.len() - 200);
     }
-    if let Ok(json) = serde_json::to_string_pretty(&history)
-        && let Err(error) = crate::util::atomic_write(path, json.as_bytes())
-    {
-        tracing::warn!(error = %error, "状态写盘失败");
-    }
+    crate::util::save_at(&path, "push_history", &history);
 }
 
 /// 推动历史（admin 读取）
 pub(crate) fn push_history() -> Vec<serde_json::Value> {
-    fs::read_to_string(push_history_path())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    crate::util::load_at(&push_history_path(), "push_history")
 }
 
 #[cfg(test)]

@@ -97,8 +97,15 @@ pub(crate) fn speak_score(
     })
 }
 
-/// admin API：读取一份社会状态快照（供 WebUI 展示"群里的势"）
-
+/// 打分分解：`speak_score` 的纯函数内核
+///
+/// 正项：话题相关、在场注意力、有人在等她、线程正热、被点名/被跟进。
+/// 负项：疲惫、刚说过话（社交风险 / 连续发言）。
+///
+/// 亲密度项不在这里加：它由关系系统提供，调用点单独并入总分，
+/// 这样本函数只依赖 `SocialState` + `SpeakScoreInput`，仍然纯粹可测。
+/// `unanswered` 判定需要 bot_name/self_qq 环境值，故它们作独立参数传入
+/// （`Input` 只承载她的内在状态）。
 pub(super) fn speak_score_breakdown(
     state: &SocialState,
     now: u64,

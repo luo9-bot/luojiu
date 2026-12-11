@@ -126,10 +126,11 @@ fn executable_path(manifest: &ExtensionManifest) -> Result<PathBuf, String> {
 
 pub(crate) fn start_enabled_extensions(manifests: &[ExtensionManifest]) {
     for manifest in manifests {
-        if manifest.kind == Some(ExtensionKind::External) && super::enabled(&manifest.id) {
-            if let Err(error) = load(manifest) {
-                warn!(id = %manifest.id, %error, "extension: 隔离进程启动失败");
-            }
+        if manifest.kind == Some(ExtensionKind::External)
+            && super::enabled(&manifest.id)
+            && let Err(error) = load(manifest)
+        {
+            warn!(id = %manifest.id, %error, "extension: 隔离进程启动失败");
         }
     }
 }

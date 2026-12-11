@@ -171,29 +171,20 @@ fn beliefs_path() -> std::path::PathBuf {
     config::data_dir().join("self").join("beliefs.json")
 }
 
+/// 自我认识：路径固定，读写都走 `util::json` 的唯一实现
+static BELIEFS: crate::util::JsonFile =
+    crate::util::JsonFile::new(beliefs_path, "self_model_beliefs");
+
 /// 全部自我认识（旧在前）
 pub(crate) fn beliefs() -> Vec<Belief> {
-    let Ok(content) = fs::read_to_string(beliefs_path()) else {
-        return Vec::new();
-    };
-    serde_json::from_str(&content).unwrap_or_else(|e| {
-        warn!(error = %e, "self_model: beliefs.json 解析失败，按空处理");
-        Vec::new()
-    })
+    BELIEFS.load()
 }
 
 /// 追加一条自我认识
 pub(crate) fn add_belief(belief: Belief) {
     let mut all = beliefs();
     all.push(belief);
-    match serde_json::to_string_pretty(&all) {
-        Ok(json) => {
-            if let Err(e) = crate::util::atomic_write(beliefs_path(), json) {
-                warn!(error = %e, "self_model: beliefs 落盘失败");
-            }
-        }
-        Err(e) => warn!(error = %e, "self_model: beliefs 序列化失败"),
-    }
+    BELIEFS.save(&all);
 }
 
 /// 最近的自我认识（供人格编译，最多 2 条）

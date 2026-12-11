@@ -258,13 +258,11 @@ fn prepare_image(source: &str, settings: &VisionSettings) -> Result<String, VlmE
             .get(key)
             .and_then(Value::as_str)
             .filter(|s| *s != source)
-        {
-            if resource.starts_with("http://")
+            && (resource.starts_with("http://")
                 || resource.starts_with("https://")
-                || std::path::Path::new(resource).is_file()
-            {
-                return prepare_image(resource, settings);
-            }
+                || std::path::Path::new(resource).is_file())
+        {
+            return prepare_image(resource, settings);
         }
     }
     Err(VlmError::Image(
@@ -415,9 +413,11 @@ pub(crate) fn recognize(image_url: &str) -> Option<String> {
 mod tests {
     use super::*;
     fn settings(format: VisionApiFormat) -> VisionSettings {
-        let mut vision = VisionConfig::default();
-        vision.api_key = "sk-test".into();
-        vision.api_format = format;
+        let vision = VisionConfig {
+            api_key: "sk-test".into(),
+            api_format: format,
+            ..Default::default()
+        };
         resolve_settings(
             &vision,
             "https://api.deepseek.com",
@@ -446,8 +446,10 @@ mod tests {
     }
     #[test]
     fn main_credentials_and_legacy_responses_are_both_supported() {
-        let mut vision = VisionConfig::default();
-        vision.use_main_api = true;
+        let mut vision = VisionConfig {
+            use_main_api: true,
+            ..Default::default()
+        };
         assert!(vision.enabled());
         let settings = resolve_settings(
             &vision,
@@ -479,8 +481,10 @@ mod tests {
         let mut settings = settings(VisionApiFormat::Responses);
         settings.base_url = "https://api.deepseek.com/responses/".into();
         assert_eq!(endpoint(&settings), "https://api.deepseek.com/responses");
-        let mut vision = VisionConfig::default();
-        vision.model = " \t ".into();
+        let vision = VisionConfig {
+            model: " \t ".into(),
+            ..Default::default()
+        };
         assert_eq!(
             resolve_settings(&vision, "", "", "deepseek-flash").model,
             "deepseek-flash"

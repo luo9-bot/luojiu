@@ -207,8 +207,15 @@ impl Default for LogConfig {
 pub(crate) struct AdminConfig {
     #[serde(default)]
     pub token: String,
+    /// 监听地址：默认对局域网开放，只给本机用就填 127.0.0.1
+    #[serde(default = "default_admin_bind")]
+    pub bind: String,
     #[serde(default = "default_admin_port")]
     pub port: u16,
+}
+
+fn default_admin_bind() -> String {
+    "0.0.0.0".to_string()
 }
 
 fn default_admin_port() -> u16 {
@@ -219,6 +226,7 @@ impl Default for AdminConfig {
     fn default() -> Self {
         Self {
             token: String::new(),
+            bind: default_admin_bind(),
             port: 17000,
         }
     }

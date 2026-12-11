@@ -227,7 +227,7 @@ fn trim(state: &mut Store) {
         .map(|(key, habit)| (key.clone(), habit.updated_at))
         .collect();
     // 新的在前；超出的（最久没动的会话）丢掉
-    by_age.sort_by(|a, b| b.1.cmp(&a.1));
+    by_age.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     for (key, _) in by_age.into_iter().skip(MAX_SCOPES) {
         state.habits.remove(&key);
     }

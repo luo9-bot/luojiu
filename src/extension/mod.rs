@@ -148,27 +148,19 @@ fn state_path() -> PathBuf {
     config::data_dir().join(STATE_FILE)
 }
 fn read_state_file() -> BTreeMap<String, bool> {
-    std::fs::read_to_string(state_path())
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+    crate::util::load_at(&state_path(), "extension_state")
 }
 fn persist_state(enabled: &BTreeMap<String, bool>) -> Result<(), String> {
-    let raw = serde_json::to_string_pretty(enabled).map_err(|error| error.to_string())?;
-    crate::util::atomic_write(&state_path(), raw).map_err(|error| error.to_string())
+    crate::util::try_save_at(&state_path(), "extension_state", enabled)
 }
 fn config_path() -> PathBuf {
     config::data_dir().join(CONFIG_FILE)
 }
 fn read_configs() -> BTreeMap<String, Value> {
-    std::fs::read_to_string(config_path())
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+    crate::util::load_at(&config_path(), "extension_config")
 }
 fn persist_configs(configs: &BTreeMap<String, Value>) -> Result<(), String> {
-    let raw = serde_json::to_string_pretty(configs).map_err(|error| error.to_string())?;
-    crate::util::atomic_write(config_path(), raw).map_err(|error| error.to_string())
+    crate::util::try_save_at(&config_path(), "extension_config", configs)
 }
 fn builtin(
     id: &str,

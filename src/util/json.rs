@@ -36,16 +36,23 @@ fn load_or_default<T: Default + DeserializeOwned>(path: &Path, label: &str) -> T
 
 /// 落盘：失败必须留痕，而不是被 `.ok()` 吞掉
 fn persist<T: Serialize>(path: &Path, label: &str, value: &T) {
-    let json = match serde_json::to_string_pretty(value) {
-        Ok(json) => json,
-        Err(error) => {
-            tracing::warn!(error = %error, path = %path.display(), label, "状态文件序列化失败");
-            return;
-        }
-    };
-    if let Err(error) = crate::util::atomic_write(path, json) {
+    // 失败已在 `try_save_at` 里留痕；这里只负责"不把错误往上抛"
+    try_save_at(path, label, value).ok();
+}
+
+/// 落盘并把失败原因交给调用方
+///
+/// 管理 API 需要把"写不进去"回给页面，所以它不能只有"记一条 warn"这一种出口；
+/// 序列化/原子写仍然只有这一份实现，`persist` 是它的"丢弃错误"形态。
+pub(crate) fn try_save_at<T: Serialize>(path: &Path, label: &str, value: &T) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(value).map_err(|error| {
+        tracing::warn!(error = %error, path = %path.display(), label, "状态文件序列化失败");
+        format!("序列化失败: {error}")
+    })?;
+    crate::util::atomic_write(path, json).map_err(|error| {
         tracing::warn!(error = %error, path = %path.display(), label, "状态文件落盘失败");
-    }
+        format!("落盘失败: {error}")
+    })
 }
 
 /// 按路径读一份状态

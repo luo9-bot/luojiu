@@ -171,13 +171,13 @@ pub(crate) fn handle_backups(
     body: &[u8],
 ) -> Response<std::io::Cursor<Vec<u8>>> {
     match method {
-        Method::Get => {
-            if let Some(data_type) = segs.first() {
-                ok(backup::list(data_type))
-            } else {
-                ok(backup::list_all_types())
-            }
-        }
+        Method::Get => match segs.first() {
+            Some(data_type) => match backup::list(data_type) {
+                Ok(value) => ok(value),
+                Err(error) => err(400, &error),
+            },
+            None => ok(backup::list_all_types()),
+        },
         Method::Post => {
             let body_val: serde_json::Value = match parse_json(body) {
                 Ok(v) => v,
@@ -190,37 +190,19 @@ pub(crate) fn handle_backups(
             let data_type = body_val
                 .get("type")
                 .and_then(|v| v.as_str())
-                .unwrap_or("memory");
-            match action {
-                "create" => {
-                    backup::before_modify(data_type);
-                    ok(serde_json::json!({"ok": true}))
-                }
-                "restore" => {
-                    let filename = match body_val.get("filename").and_then(|v| v.as_str()) {
-                        Some(f) => f,
-                        None => return err(400, "filename required"),
-                    };
-                    match backup::restore(data_type, filename) {
-                        Ok(()) => ok(serde_json::json!({"ok": true})),
-                        Err(e) => err(400, &e),
-                    }
-                }
-                "delete" => {
-                    let filename = match body_val.get("filename").and_then(|v| v.as_str()) {
-                        Some(f) => f,
-                        None => return err(400, "filename required"),
-                    };
-                    let backup_path = config::data_dir()
-                        .join("backups")
-                        .join(data_type)
-                        .join(filename);
-                    if backup_path.exists() {
-                        std::fs::remove_file(&backup_path).ok();
-                    }
-                    ok(serde_json::json!({"ok": true}))
-                }
-                _ => err(400, "unknown action: use create, restore, or delete"),
+                .unwrap_or("");
+            // create 之外的动作用文件名定位具体一份备份
+            let filename = body_val.get("filename").and_then(|v| v.as_str());
+            let outcome = match (action, filename) {
+                ("create", _) => backup::create_for(data_type),
+                ("restore", Some(filename)) => backup::restore(data_type, filename),
+                ("delete", Some(filename)) => backup::remove(data_type, filename),
+                ("restore" | "delete", None) => return err(400, "filename required"),
+                _ => return err(400, "unknown action: use create, restore, or delete"),
+            };
+            match outcome {
+                Ok(()) => ok(serde_json::json!({"ok": true})),
+                Err(error) => err(400, &error),
             }
         }
         _ => err(405, "method not allowed"),

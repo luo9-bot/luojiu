@@ -51,7 +51,7 @@ pub(crate) fn migrate_legacy_blocklist() -> Result<usize, DbError> {
     let Some(dir) = crate::config::try_data_dir() else {
         return Ok(0);
     };
-    let Some((legacy, raw)) = read_legacy(&dir, "blocklist.json")? else {
+    let Some((legacy, raw)) = read_legacy(dir, "blocklist.json")? else {
         return Ok(0);
     };
     let ids: Vec<u64> = serde_json::from_str(&raw).unwrap_or_default();
@@ -80,7 +80,7 @@ pub(crate) fn migrate_legacy_emotion() -> Result<usize, DbError> {
     let Some(dir) = crate::config::try_data_dir() else {
         return Ok(0);
     };
-    let Some((legacy, raw)) = read_legacy(&dir, "emotion.json")? else {
+    let Some((legacy, raw)) = read_legacy(dir, "emotion.json")? else {
         return Ok(0);
     };
     // 旧格式是"用户 id 字符串 → EmotionState"的一张扁平表
@@ -137,7 +137,7 @@ pub(crate) fn migrate_legacy_working_memory() -> Result<usize, DbError> {
     let Some(dir) = crate::config::try_data_dir() else {
         return Ok(0);
     };
-    let Some((legacy, raw)) = read_legacy(&dir, "working_memory.json")? else {
+    let Some((legacy, raw)) = read_legacy(dir, "working_memory.json")? else {
         return Ok(0);
     };
     let parsed: LegacyStore = serde_json::from_str(&raw).unwrap_or_default();
@@ -225,7 +225,7 @@ pub(crate) fn migrate_legacy_api_usage() -> Result<usize, DbError> {
     let Some(dir) = crate::config::try_data_dir() else {
         return Ok(0);
     };
-    let Some((legacy, raw)) = read_legacy(&dir, "api_usage.json")? else {
+    let Some((legacy, raw)) = read_legacy(dir, "api_usage.json")? else {
         return Ok(0);
     };
     let parsed: LegacyStore = serde_json::from_str(&raw).unwrap_or_default();
@@ -277,7 +277,7 @@ pub(crate) fn migrate_legacy_cognitive_state() -> Result<(), DbError> {
     let Some(dir) = crate::config::try_data_dir() else {
         return Ok(());
     };
-    let Some((legacy, raw)) = read_legacy(&dir, "cognitive_state.json")? else {
+    let Some((legacy, raw)) = read_legacy(dir, "cognitive_state.json")? else {
         return Ok(());
     };
     let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
@@ -324,7 +324,7 @@ pub(crate) fn migrate_legacy_quota() -> Result<usize, DbError> {
     let Some(dir) = crate::config::try_data_dir() else {
         return Ok(0);
     };
-    let Some((legacy, raw)) = read_legacy(&dir, "quota.json")? else {
+    let Some((legacy, raw)) = read_legacy(dir, "quota.json")? else {
         return Ok(0);
     };
     let parsed: LegacyStore = serde_json::from_str(&raw).unwrap_or_default();
@@ -377,7 +377,7 @@ pub(crate) fn migrate_legacy_per_user_files() -> Result<usize, DbError> {
             PerUserState::Relationship,
         ),
     ] {
-        let Some((legacy, raw)) = read_legacy(&dir, file)? else {
+        let Some((legacy, raw)) = read_legacy(dir, file)? else {
             continue;
         };
         let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();

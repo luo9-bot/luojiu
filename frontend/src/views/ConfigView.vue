@@ -320,6 +320,7 @@ const sections = [
   { id: 'admin', label: '管理', color: 'var(--text-2)',
     fields: [
       { key: 'admin.token', label: '管理 Token', type: 'string' },
+      { key: 'admin.bind', label: '监听地址', type: 'string' },
       { key: 'admin.port', label: '管理端口', type: 'number' },
     ]
   },

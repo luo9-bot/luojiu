@@ -477,8 +477,11 @@ fn parse_relative(rest: &str, now: u64) -> Result<u64, String> {
     Ok(now + secs)
 }
 
+/// 只写月日时，调用方要在"今年已经过去"时把它顺延到明年
+type MonthDayRoll = (u64, u32, u32);
+
 /// `12-25` 或 `2026-12-25`；返回日序号与"是否需要在过了之后顺延到明年"
-fn parse_date(date: &str, now: u64) -> Result<(u64, Option<(u64, u32, u32)>), String> {
+fn parse_date(date: &str, now: u64) -> Result<(u64, Option<MonthDayRoll>), String> {
     let fields: Vec<&str> = date.split('-').collect();
     let month_day_only = matches!(fields.as_slice(), [_, _]);
     let (year, month, day) = match fields.as_slice() {
@@ -519,18 +522,12 @@ fn parse_hh_mm(text: &str) -> Result<(u32, u32), String> {
 }
 
 fn days_in_month(year: u64, month: u32) -> u64 {
-    let days = match month {
+    match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
-        _ => {
-            if util::is_leap_year(year) {
-                29
-            } else {
-                28
-            }
-        }
-    };
-    days
+        _ if util::is_leap_year(year) => 29,
+        _ => 28,
+    }
 }
 
 /// 回复里给人看的时刻：`YYYY-MM-DD HH:MM`（东八区）

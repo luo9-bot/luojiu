@@ -369,3 +369,35 @@ fn private_conversation_turns_trim_isolate_and_clear() {
     assert_eq!(left.len(), 1, "只该剩下另一个用户的那一条");
     assert!(left.iter().all(|turn| turn.user_id == 8));
 }
+/// 整库快照必须能覆盖回活着的连接
+///
+/// 恢复走 `ATTACH` + 逐表复制，而不是替换文件：连接还开着，
+/// 文件级替换会让 WAL 与主库各自看到一半数据。
+#[test]
+fn snapshot_restores_over_a_live_db() {
+    let dir = std::env::temp_dir().join(format!(
+        "ai_chat_db_restore_{}_{}",
+        std::process::id(),
+        TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).expect("建临时目录");
+    let live = dir.join("state.db");
+    let snapshot = dir.join("snap.db");
+
+    let db = Db::open(&live).expect("打开文件库");
+    db.set_emotion_state(9, r#"{"intensity":0.9}"#)
+        .expect("写入初始状态");
+    db.snapshot_into(&snapshot).expect("快照");
+
+    // 快照之后再改一次：恢复必须把这次改动回滚掉
+    db.set_emotion_state(9, r#"{"intensity":0.1}"#)
+        .expect("写入新状态");
+    db.restore_from_snapshot(&snapshot).expect("整库恢复");
+
+    assert_eq!(
+        db.emotion_state(9).expect("查询").as_deref(),
+        Some(r#"{"intensity":0.9}"#)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

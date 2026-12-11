@@ -252,6 +252,7 @@ admin_qq: 123456789
 | `cron/` | 解析她回复里的定时任务请求并注册（需 `plugin` feature） |
 | `working_memory/` | 群聊临时消息流（时间戳 + 窗口管理） |
 | `archive/` | 工作记忆与长期记忆归档 |
+| `reminder/` | 提醒：自然语言时间解析、落库、按节拍投递与防刷屏 |
 | `quota/` | 分时段回复配额 + 兴趣分 |
 | `anti_injection/` | 防注入（多子模块、贝叶斯评分 + Shadow Sandbox） |
 | `admin/` | REST API 管理后台 + 前端 UI（`log_api` 提供运行日志读取） |
@@ -261,6 +262,8 @@ admin_qq: 123456789
 | `sender/` | 消息发送（分段、打字延迟、emoji 过滤） |
 | `db/` | 唯一权威状态库（SQLite/WAL）与旧 JSON 迁移（`db/legacy.rs`） |
 | `state/` | 主循环线程本地状态（批次、门禁）与共享状态 |
+| `maintenance.rs` | 周期维护节拍（proactive / 记忆复盘 / 提醒投递），全部在后台线程 |
+| `logging.rs` / `log_files.rs` | 插件自有日志管线与滚动日志文件（按保留期清理） |
 | `config/` | 配置加载、保存与热重载 |
 | `util/` | 时间、文本、JSON、HTTP、文件、同步工具 |
 | `circadian.rs` / `social_battery.rs` / `tracking.rs` | 昼夜节律、社交电量、Token 用量 |

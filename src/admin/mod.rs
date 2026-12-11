@@ -96,13 +96,8 @@ fn path_segments(path: &str) -> Vec<&str> {
         .collect()
 }
 
-fn format_timestamp(ts: u64) -> String {
-    let secs = ts % 60;
-    let mins = (ts / 60) % 60;
-    let hours = (ts / 3600) % 24;
-    // 简单用 unix timestamp 做文件名，不依赖 chrono
-    format!("{}{:02}{:02}{:02}", ts / 86400, hours, mins, secs)
-}
+// 备份文件名的时间戳由 `admin::backup::stamp` 生成：它是唯一的调用方，
+// 放在这里只会多一份"日期怎么算"的实现。
 
 // ── 主路由 ─────────────────────────────────────────────────────
 
@@ -223,8 +218,10 @@ pub(crate) fn start_server() {
     let cfg = &config::get().admin;
     let base_port = cfg.port;
     let mut port = base_port;
+    // 地址来自配置：管理后台能改配置、删数据，绑在哪由运维决定
+    let bind = cfg.bind.clone();
     let server = loop {
-        let addr = format!("0.0.0.0:{}", port);
+        let addr = format!("{}:{}", bind, port);
         match Server::http(&addr) {
             Ok(s) => break s,
             Err(e) => {

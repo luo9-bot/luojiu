@@ -348,7 +348,7 @@ fn related(task: &PersonalTask, user_id: u64, group_id: u64) -> bool {
 ///
 /// 排序是"该不该先提"：对眼前这个人的承诺在前，其次按待跟进时间。
 /// 已了结的不进提示词——再列一遍等于让她重新决定一遍已经决定过的事。
-fn relevant<'a>(tasks: &'a [PersonalTask], user_id: u64, group_id: u64) -> Vec<&'a PersonalTask> {
+fn relevant(tasks: &[PersonalTask], user_id: u64, group_id: u64) -> Vec<&PersonalTask> {
     let mut picked: Vec<&PersonalTask> = tasks
         .iter()
         .filter(|task| task.status.is_active() && related(task, user_id, group_id))

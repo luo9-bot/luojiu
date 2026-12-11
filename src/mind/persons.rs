@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use tracing::warn;
 
 use crate::config;
 
@@ -165,14 +164,11 @@ fn seeds_path() -> PathBuf {
     config::data_dir().join("mind").join("seeds.json")
 }
 
+/// 创作者播种的关系：路径固定，读写都走 `util::json` 的唯一实现
+static SEEDS: crate::util::JsonFile = crate::util::JsonFile::new(seeds_path, "persons_seeds");
+
 fn load_seeds() -> HashMap<String, PersonSeed> {
-    let Ok(content) = fs::read_to_string(seeds_path()) else {
-        return HashMap::new();
-    };
-    serde_json::from_str(&content).unwrap_or_else(|e| {
-        warn!(error = %e, "persons: seeds.json 解析失败，忽略");
-        HashMap::new()
-    })
+    SEEDS.load()
 }
 
 /// 读取档案；不存在时用种子初始化
@@ -208,14 +204,7 @@ pub(crate) fn get(uid: u64) -> PersonFile {
 
 /// 保存档案（原子写：临时文件 → fsync → rename）
 pub(crate) fn save(uid: u64, file: &PersonFile) {
-    match serde_json::to_string_pretty(file) {
-        Ok(json) => {
-            if let Err(e) = crate::util::atomic_write(person_path(uid), json) {
-                warn!(uid, error = %e, "persons: 档案落盘失败");
-            }
-        }
-        Err(e) => warn!(error = %e, "persons: 档案序列化失败"),
-    }
+    crate::util::save_at(&person_path(uid), "persons", file);
 }
 
 /// 全部档案（admin/编译用）
