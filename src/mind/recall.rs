@@ -186,7 +186,7 @@ fn self_echo(topic: &str, user_id: u64, group_id: u64) -> Vec<String> {
     said.into_iter()
         .find(|said| topic_overlap(topic, said) >= 2)
         .map(|said| {
-            let snippet: String = said.chars().take(40).collect();
+            let snippet = crate::util::truncate_chars(&said, 40);
             format!("想起：这话你今天已经说过了——「{snippet}」")
         })
         .into_iter()
@@ -202,7 +202,7 @@ fn diary_echo(topic: &str) -> Vec<String> {
         .filter(|e| topic_overlap(topic, &e.content) >= 2)
         .take(2)
         .map(|e| {
-            let content: String = e.content.chars().take(40).collect();
+            let content = crate::util::truncate_chars(&e.content, 40);
             format!("想起：（你在{}的日记里写过）{}", e.date, content)
         })
         .collect()
@@ -263,7 +263,7 @@ fn flashback(topic: &str, user_id: u64, group_id: u64) -> Vec<String> {
         return Vec::new();
     }
 
-    let snippet: String = entry.content.chars().take(50).collect();
+    let snippet = crate::util::truncate_chars(&entry.content, 50);
     let word = if impact < 0.0 { "画面" } else { "暖流" };
     vec![format!("（毫无来由地，一{word}突然涌上来）{snippet}")]
 }

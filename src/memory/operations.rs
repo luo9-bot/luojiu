@@ -78,7 +78,7 @@ pub(crate) fn add_with_impact(
 ) {
     let self_qq = crate::config::get().self_qq;
     if self_qq > 0 && user_id == self_qq {
-        debug!(user_id, content = %content.chars().take(40).collect::<String>(), "memory: skipped (self_qq)");
+        debug!(user_id, content = %crate::util::truncate_chars(&content, 40), "memory: skipped (self_qq)");
         return;
     }
 
@@ -88,7 +88,7 @@ pub(crate) fn add_with_impact(
         Importance::Normal => "normal",
     };
     let now = crate::util::now_secs();
-    let content_preview: String = content.chars().take(40).collect();
+    let content_preview = crate::util::truncate_chars(&content, 40);
 
     if group_id == 0 {
         // 用户全局记忆

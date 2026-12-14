@@ -277,7 +277,7 @@ fn execute_search(query: &str) -> ToolOutcome {
                 .or_else(|| item.get("content"))
                 .and_then(|v| v.as_str())?;
             let title = item.get("title").and_then(|v| v.as_str()).unwrap_or("");
-            let snippet: String = snippet.chars().take(120).collect();
+            let snippet = crate::util::truncate_chars(&snippet, 120);
             Some(format!("- {title}: {snippet}"))
         })
         .take(3)

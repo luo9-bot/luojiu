@@ -1,6 +1,6 @@
 # 逐文件源码索引
 
-下面列出当前工作树中 `src/` 的 175 个 Rust 生产文件、`frontend/src/` 的 30 个视图与 `App.vue`（测试函数不纳入说明）。体量变化时以 `rg --files` 为准；先按目录阅读，再用 `rg` 反查调用关系。
+下面列出当前工作树中 `src/` 的 181 个 Rust 文件、`frontend/src/` 的 30 个视图与 `App.vue`（测试函数不纳入说明）。体量变化时以 `rg --files` 为准；先按目录阅读，再用 `rg` 反查调用关系。
 
 ## 根与基础
 
@@ -51,7 +51,7 @@
 
 | 目录 | 文件 |
 | --- | --- |
-| `anti_injection` | `mod.rs` 管线；`unicode.rs` 字符；`normalize.rs` 归一化；`patterns.rs` 模式引擎；`patterns/data.rs` 词表与权重；`structure.rs` 结构；`semantic.rs` 语义；`scorer.rs` 评分；`decision.rs` 决策；`sandbox.rs` 灰区；`behavior.rs` 信誉；`memory_guard.rs` 记忆/内心保护 |
+| `anti_injection` | `mod.rs` 管线；`unicode.rs` 字符；`normalize.rs` 归一化；`patterns.rs` 模式引擎；`patterns/tables/` 词表与权重（`mod.rs` 类型与再导出，`strong.rs`/`weak.rs`/`combo.rs` 三张表）；`structure.rs` 结构；`semantic.rs` 语义；`scorer.rs` 评分；`decision.rs` 决策；`sandbox.rs` 灰区；`behavior.rs` 信誉；`memory_guard.rs` 记忆/内心保护 |
 | `sender` | `mod.rs` 出口；`send.rs` 发送；`segments.rs` 分段清理；`timing.rs` 延迟 |
 | `sticker` | `mod.rs` 发送/VLM；`manager.rs` 注册、选择、维护；`vlm.rs` 内容过滤/描述/网格合图；`store.rs` 存储 |
 | `vision` | `mod.rs` 图片 CQ/URL 解析 |
@@ -62,7 +62,7 @@
 | `cron` | `mod.rs` 任务事件与回复中 cron 解析 |
 | `reminder` | `mod.rs` 提醒命令与 `set_reminder` 工具；`cron.rs` 七段 cron 换算与下一次排程 |
 | `extension` | `mod.rs` 内置能力与 manifest 扩展登记；`runtime.rs` 扩展运行时的宿主交互 |
-| `util` | `fs.rs` 原子文件；`json.rs` JSON；`jsonl.rs` append-only 行文件；`http.rs` HTTP；`regex.rs` 正则；`sync.rs` 锁恢复；`text.rs` 文本；`time.rs` 时间；`mod.rs` 出口 |
+| `util` | `fs.rs` 原子文件；`json.rs` JSON；`jsonl.rs` append-only 行文件；`http.rs` HTTP；`regex.rs` 正则；`sync.rs` 锁恢复；`ingest.rs` 主循环→工作线程的转交队列；`text.rs` 文本；`time.rs` 时间；`mod.rs` 出口 |
 
 ## 状态、运行时与管理台
 

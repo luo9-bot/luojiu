@@ -261,12 +261,12 @@ fn content_char_count(text: &str) -> usize {
 
 /// 话题标题：取前 20 字，删停用字/标点/空白，截前 10 字；全虚词则取原文前 6 字
 fn extract_title(text: &str) -> String {
-    let head: String = text.chars().take(20).collect();
+    let head = crate::util::truncate_chars(&text, 20);
     let stripped: String = head
         .chars()
         .filter(|c| c.is_alphanumeric() && !STOPWORDS.contains(*c))
         .collect();
-    let title: String = stripped.chars().take(10).collect();
+    let title = crate::util::truncate_chars(&stripped, 10);
     if title.is_empty() {
         text.chars()
             .filter(|c| !c.is_whitespace())

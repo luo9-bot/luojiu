@@ -4,7 +4,7 @@ use super::state::{EmotionType, get_state, update_state};
 use crate::crisis::{detect_crisis, update_crisis};
 
 pub(crate) fn analyze_user_message(user_id: u64, message: &str) {
-    info!(user_id, message = %message.chars().take(30).collect::<String>(), "emotion: 分析用户消息");
+    info!(user_id, message = %crate::util::truncate_chars(&message, 30), "emotion: 分析用户消息");
     let mut state = get_state(user_id);
     let now = crate::util::now_secs();
 

@@ -1,9 +1,9 @@
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
 use std::sync::LazyLock;
 
-mod data;
+mod tables;
 
-use data::{COMBO_RULES, RiskCategory, STRONG_PATTERNS, WEAK_PATTERNS, WeightedPattern};
+use tables::{COMBO_RULES, RiskCategory, STRONG_PATTERNS, WEAK_PATTERNS, WeightedPattern};
 
 /// 编译后的 Aho-Corasick 自动机
 ///

@@ -186,7 +186,7 @@ pub(crate) fn note_user_message(user_id: u64, group_id: u64, message: &str) {
             task.review_at = now;
             task.progress.push(format!(
                 "对方回复：{}",
-                message.chars().take(40).collect::<String>()
+                crate::util::truncate_chars(&message, 40)
             ));
             task.progress.truncate(MAX_PROGRESS_LINES);
             changed = true;
