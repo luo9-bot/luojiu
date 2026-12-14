@@ -74,8 +74,13 @@ struct StreamKey {
 enum Event {
     /// 有人戳了她一下（唯一会引出动作的事件）
     Poked { who: Person },
-    /// 一条消息被撤回：`who` 是动手的人，`author` 是被撤回那条消息的主人
-    Recalled { who: Person, author: u64 },
+    /// 一条消息被撤回：`who` 是动手的人，`author` 是被撤回那条消息的主人，
+    /// `message_id` 用来把她读过的正文摘掉（0 表示载荷没带，摘不了）
+    Recalled {
+        who: Person,
+        author: u64,
+        message_id: u64,
+    },
     /// 有人进群：`inviter` 是拉他进来的人
     Joined { who: Person, inviter: u64 },
     /// 有人退群 / 被移出：`kicker` 是移他出去的人
@@ -172,6 +177,7 @@ fn interpret(notice: &NoticePayload, self_qq: u64) -> Option<Event> {
             Some(Event::Recalled {
                 who,
                 author: who.user_id,
+                message_id: notice.message_id.unwrap_or(0),
             })
         }
         // 群撤回：user_id 是被撤回消息的主人，operator_id 才是动手的人
@@ -181,6 +187,7 @@ fn interpret(notice: &NoticePayload, self_qq: u64) -> Option<Event> {
                 group_id,
             },
             author: who.user_id,
+            message_id: notice.message_id.unwrap_or(0),
         }),
         NoticeType::GroupIncrease if group_id > 0 && who.user_id != 0 => Some(Event::Joined {
             who,
@@ -230,6 +237,10 @@ fn absorb(notice: &NoticePayload) {
     let Some(event) = interpret(notice, cfg.self_qq) else {
         return;
     };
+
+    // 上下文修正先于感官：被撤回的那句话不再是她的话头，哪怕这一刻她没在听
+    retract(&event);
+
     if !admissible(&event, &cfg) {
         return;
     }
@@ -249,6 +260,24 @@ fn absorb(notice: &NoticePayload) {
         && allow_poke_back(cfg.notice.poke_back_cooldown_secs, who, util::now_millis())
     {
         poke_back(who);
+    }
+}
+
+/// 撤回不只是"感觉"：那条消息要从她还没读的上下文里消失
+///
+/// 感觉由 [`feeling`] 写成感官事实（"阿伟撤回了自己的一条消息"），
+/// 摘除由 [`crate::recall`] 完成——她知道发生过什么，但读不到内容了。
+/// 消息号缺失（适配器没带）时什么也不做，不伪造效果。
+fn retract(event: &Event) {
+    if let Event::Recalled {
+        who, message_id, ..
+    } = event
+        && *message_id > 0
+    {
+        crate::recall::retract(crate::recall::MessageRef {
+            group_id: who.group_id,
+            message_id: *message_id,
+        });
     }
 }
 
@@ -323,7 +352,7 @@ fn feeling(event: &Event, self_qq: u64, name: impl Fn(u64, u64) -> String, at: u
                 group => format!("{speaker} 在群 {group} 戳了你一下"),
             }
         }
-        Event::Recalled { who, author } => {
+        Event::Recalled { who, author, .. } => {
             let speaker = speaker_line(who.user_id, &name(who.user_id, who.group_id), at);
             let place = match who.group_id {
                 0 => String::new(),
@@ -534,6 +563,7 @@ mod tests {
             Some(Event::Recalled {
                 who: person(10_002, GROUP),
                 author: 10_001,
+                message_id: 7,
             })
         );
 
@@ -546,6 +576,7 @@ mod tests {
             Some(Event::Recalled {
                 who: person(10_001, GROUP),
                 author: 10_001,
+                message_id: 7,
             })
         );
     }
@@ -558,6 +589,7 @@ mod tests {
             Some(Event::Recalled {
                 who: person(10_001, 0),
                 author: 10_001,
+                message_id: 7,
             })
         );
     }
@@ -666,6 +698,7 @@ mod tests {
                 Event::Recalled {
                     who: person(10_001, GROUP),
                     author: 10_001,
+                    message_id: 0,
                 },
                 "[QQ:10001|阿伟 08:00] 在群 20001 撤回了自己的一条消息",
             ),
@@ -673,6 +706,7 @@ mod tests {
                 Event::Recalled {
                     who: person(10_002, GROUP),
                     author: 10_001,
+                    message_id: 0,
                 },
                 "[QQ:10002|管理员 08:00] 在群 20001 撤回了 阿伟 的一条消息",
             ),

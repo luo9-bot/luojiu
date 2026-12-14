@@ -50,6 +50,7 @@ src/
 ├── maintenance.rs   # 定时维护节拍（后台线程）
 ├── notice.rs        # NapCat 通知入口：主循环只转交，独立线程把"发生在她身边的事"写成感官（戳一戳 / 撤回 / 进退群 / 禁言）
 ├── request.rs       # 好友申请与群邀请：同样只转交，独立线程滤壳入流并落台账（WebUI「系统 → 申请」决定）
+├── recall.rs        # 撤回摘除：撤回台账 + 待摘除队列，把被撤回的那句话从批次与群历史里一起摘掉（感觉照旧）
 ├── admin/           # Web 管理后台：路由在 mod.rs，API 按领域分文件
 │   ├── handlers.rs  #   归档 / 备份 / 配额 / 审计 / 心灵等路由的处理器
 │   ├── config_api.rs / memory_api.rs / prompts_api.rs / sticker_api.rs

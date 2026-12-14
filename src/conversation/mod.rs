@@ -38,6 +38,7 @@ fn enforce_zero_tolerance(user_id: u64, action: &crate::anti_injection::Action, 
 pub(crate) fn handle_group_msg(
     group_id: u64,
     user_id: u64,
+    message_id: u64,
     nickname: Option<&str>,
     card: Option<&str>,
     msg: &str,
@@ -219,11 +220,18 @@ pub(crate) fn handle_group_msg(
     // 点名即到：被叫到的那条不等聚合窗口，人会立刻抬头
     let cfg = config::get();
     let urgent = turn::addresses_bot(trimmed, cfg.self_qq, &cfg.bot_name);
-    batches(|b| b.append(group_id, user_id, trimmed, entry_id, urgent));
+    // 登记到撤回台账：这条进了批次，哪天被撤回时要认得出是哪一条
+    crate::recall::note(
+        crate::recall::MessageRef::group(group_id, message_id),
+        user_id,
+        entry_id,
+    );
+    batches(|b| b.append(group_id, user_id, message_id, trimmed, entry_id, urgent));
 }
 
 pub(crate) fn handle_private_msg(
     user_id: u64,
+    message_id: u64,
     nickname: Option<&str>,
     card: Option<&str>,
     msg: &str,
@@ -354,7 +362,8 @@ pub(crate) fn handle_private_msg(
 
         // 私聊不设"点名"：每句话都是对她说的，但仍然要凑成一批再看，
         // 否则对方连着打的三句会被拆成三轮、各回一句
-        batches(|b| b.append(0, user_id, trimmed, 0, false));
+        crate::recall::note(crate::recall::MessageRef::private(message_id), user_id, 0);
+        batches(|b| b.append(0, user_id, message_id, trimmed, 0, false));
     }
 }
 

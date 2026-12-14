@@ -45,6 +45,24 @@ fn split_by_stream(ready: Vec<GroupBatch>) -> (GroupedBatches, Vec<(u64, String)
     )
 }
 
+/// 把已经撤回的消息从还没交出去的批次里摘掉
+///
+/// 撤回通知在独立线程上到达，而批次缓冲只属于主循环线程，所以摘除要经
+/// `recall` 的中转队列回到这里。调用位置必须在 `process_expired_batches` 之前：
+/// 已经撤回的话不该被"这段话说完了"再交出去一次。
+pub(crate) fn retract_recalled() {
+    let recalled = crate::recall::drain();
+    if recalled.is_empty() {
+        return;
+    }
+    let removed = batches(|b| b.retract(&recalled));
+    info!(
+        removed,
+        recalled = recalled.len(),
+        "batch: 撤回的消息不再交给她"
+    );
+}
+
 pub(crate) fn process_expired_batches() {
     let cfg = config::get();
     let policy = CoalescePolicy {

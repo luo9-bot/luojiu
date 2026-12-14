@@ -53,6 +53,21 @@ pub(crate) fn mark_replied(group_id: u64, user_id: u64) {
     }
 }
 
+/// 删掉一条工作记忆，返回是否真的删掉了一行
+///
+/// 只有一种调用方：撤回（`recall::retract`）。被撤回的话不该留在群历史里——
+/// 她会在接下来几个小时的上下文里继续读到它，并在下一轮里引用一段
+/// 对方已经删除的发言。
+pub(crate) fn forget(entry_id: u64) -> bool {
+    match crate::db::db().working_memory_delete_ids(&[entry_id as i64]) {
+        Ok(count) => count > 0,
+        Err(error) => {
+            tracing::warn!(%error, entry_id, "working_memory: 删除条目失败");
+            false
+        }
+    }
+}
+
 /// 记录机器人自己的回复到工作记忆（让 AI 知道之前说过什么）
 pub(crate) fn record_bot_reply(group_id: u64, content: &str) {
     let self_qq = crate::config::get().self_qq;

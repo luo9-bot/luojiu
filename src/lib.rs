@@ -44,6 +44,7 @@ pub(crate) mod person_info;
 pub(crate) mod personal_tasks;
 pub(crate) mod prompt;
 pub(crate) mod quota;
+pub(crate) mod recall;
 pub(crate) mod reminder;
 pub(crate) mod reply_effect;
 pub(crate) mod request;
@@ -451,6 +452,7 @@ fn run_plugin() {
                     conversation::handle_group_msg(
                         msg.group_id.unwrap_or(0),
                         msg.user_id,
+                        msg.message_id,
                         msg.sender.as_ref().map(|s| s.nickname.as_str()),
                         msg.sender.as_ref().map(|s| s.card.as_str()),
                         &msg.message,
@@ -459,6 +461,7 @@ fn run_plugin() {
                 MsgType::Private => {
                     conversation::handle_private_msg(
                         msg.user_id,
+                        msg.message_id,
                         msg.sender.as_ref().map(|s| s.nickname.as_str()),
                         msg.sender.as_ref().map(|s| s.card.as_str()),
                         &msg.message,
@@ -482,6 +485,8 @@ fn run_plugin() {
             request::handoff(&json);
         }
 
+        // 已被撤回的话先从批次里摘掉，再判断"这段话说完了"
+        conversation::batch::retract_recalled();
         conversation::batch::process_expired_batches();
 
         // 周期性维护：这里只做判定与投递，维护本身在后台线程

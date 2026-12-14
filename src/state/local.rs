@@ -58,25 +58,45 @@ impl StreamSnapshot {
     }
 }
 
+/// 批次里的一句话
+///
+/// 早先批次是"一段拼好的文本 + 三个平行数组"（工作记忆行 / 到达秒 / 到达毫秒），
+/// 于是"撤回一句"无从下手：正文已经粘成一整块，只能整批作废。逐条记下来以后，
+/// 每条消息都有自己的身份（消息号）、到达时刻与工作记忆行——撤回只丢掉那一条，
+/// 同一批里别人的话原样留着。
+///
+/// 到达时刻要存两份：`Instant` 精确到亚秒但不可与其它时间来源比较，
+/// `arrived_at` 只有秒级精度，跨用户排序还需要一份毫秒级、可比较的时刻，
+/// 否则同一秒内两个人的话谁先谁后只能靠 HashMap 迭代顺序决定。
+#[derive(Debug, Clone)]
+struct BatchLine {
+    /// QQ 消息号；0 表示这条消息没有身份（适配器没带），不参与撤回
+    message_id: u64,
+    text: String,
+    /// 工作记忆行 id；0 表示没进工作记忆（私聊）
+    entry_id: u64,
+    /// 到达时刻（unix 秒）——批次合并后用于还原真实发言顺序
+    arrived_at: u64,
+    /// 到达毫秒（用于把同一秒内的发言排出确定顺序）
+    arrived_at_ms: u64,
+}
+
 /// 消息批次 (合并一段时间内的连续消息)
 pub(crate) struct MessageBatch {
-    pub messages: String,
+    lines: Vec<BatchLine>,
     /// 这批第一条的到达时刻——硬上限从这里起算
-    pub created: Instant,
-    pub last_update: Instant,
+    created: Instant,
+    last_update: Instant,
     /// 有人点名找她（@ 或叫名字）：整批立刻交出去，不等静默窗口
-    pub urgent: bool,
-    /// 每条消息对应的写入时间戳 (unix秒)，用于精确匹配工作记忆条目
-    pub entry_ids: Vec<u64>,
-    /// 每条消息的到达时刻（unix 秒）——批次合并后用于还原真实发言顺序
-    ///
-    /// `Instant` 精确到亚秒但不可与其它时间来源比较，`entry_ids`
-    /// 只有秒级精度且语义是"工作记忆写入时间"。跨用户排序需要一份
-    /// 可比较、足够细的到达时刻，否则同一秒内两个人的话谁先谁后
-    /// 只能靠 HashMap 迭代顺序决定。
-    pub arrived_at: Vec<u64>,
-    /// 每条消息的到达毫秒（用于把同一秒内的发言排出确定顺序）
-    pub arrived_at_ms: Vec<u64>,
+    urgent: bool,
+}
+
+impl MessageBatch {
+    fn push(&mut self, line: BatchLine, now: Instant, urgent: bool) {
+        self.last_update = now;
+        self.urgent |= urgent;
+        self.lines.push(line);
+    }
 }
 
 /// 从批次缓冲里取出的一批消息（交给群聊/私聊处理管线）
@@ -127,36 +147,55 @@ impl BatchBuffer {
         &mut self,
         group_id: u64,
         user_id: u64,
+        message_id: u64,
         message: &str,
         entry_id: u64,
         urgent: bool,
     ) {
         let key: CtxKey = (group_id, user_id);
         let now = Instant::now();
-        let arrived = crate::util::now_secs();
-        let arrived_ms = crate::util::now_millis();
-        if let Some(batch) = self.batches.get_mut(&key) {
-            batch.messages.push('\n');
-            batch.messages.push_str(message);
-            batch.last_update = now;
-            batch.urgent |= urgent;
-            batch.entry_ids.push(entry_id);
-            batch.arrived_at.push(arrived);
-            batch.arrived_at_ms.push(arrived_ms);
-        } else {
-            self.batches.insert(
-                key,
-                MessageBatch {
-                    messages: message.to_string(),
-                    created: now,
-                    last_update: now,
-                    urgent,
-                    entry_ids: vec![entry_id],
-                    arrived_at: vec![arrived],
-                    arrived_at_ms: vec![arrived_ms],
-                },
-            );
+        let line = BatchLine {
+            message_id,
+            text: message.to_string(),
+            entry_id,
+            arrived_at: crate::util::now_secs(),
+            arrived_at_ms: crate::util::now_millis(),
+        };
+        match self.batches.get_mut(&key) {
+            Some(batch) => batch.push(line, now, urgent),
+            None => {
+                self.batches.insert(
+                    key,
+                    MessageBatch {
+                        lines: vec![line],
+                        created: now,
+                        last_update: now,
+                        urgent,
+                    },
+                );
+            }
         }
+    }
+
+    /// 摘掉已经撤回的消息，返回摘掉的条数
+    ///
+    /// 一条不剩的批次直接丢掉：空批次交出去只会让她对着一片空白说话。
+    pub(crate) fn retract(&mut self, recalled: &[crate::recall::Recalled]) -> usize {
+        if recalled.is_empty() {
+            return 0;
+        }
+        let mut removed = 0;
+        self.batches.retain(|&(group_id, user_id), batch| {
+            let before = batch.lines.len();
+            batch.lines.retain(|line| {
+                !recalled
+                    .iter()
+                    .any(|item| item.matches(group_id, user_id, line.message_id))
+            });
+            removed += before - batch.lines.len();
+            !batch.lines.is_empty()
+        });
+        removed
     }
 
     /// 各对话流此刻的聚合现场（只统计未被 `is_busy` 认领的批次）
@@ -208,11 +247,17 @@ impl BatchBuffer {
     }
 
     fn take(&mut self, key: CtxKey) -> Option<TakenBatch> {
-        self.batches.remove(&key).map(|batch| TakenBatch {
-            messages: batch.messages,
-            entry_ids: batch.entry_ids,
-            arrived_at: batch.arrived_at,
-            arrived_at_ms: batch.arrived_at_ms,
+        let batch = self.batches.remove(&key)?;
+        Some(TakenBatch {
+            messages: batch
+                .lines
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            entry_ids: batch.lines.iter().map(|line| line.entry_id).collect(),
+            arrived_at: batch.lines.iter().map(|line| line.arrived_at).collect(),
+            arrived_at_ms: batch.lines.iter().map(|line| line.arrived_at_ms).collect(),
         })
     }
 
@@ -366,5 +411,47 @@ mod tests {
     fn being_called_skips_the_coalescing_window() {
         let (s, now) = snapshot(100, 100, true);
         assert!(s.is_ready(now, POLICY), "被叫到就立刻交出去");
+    }
+
+    const NOW: CoalescePolicy = CoalescePolicy {
+        quiet_ms: 0,
+        max_wait_ms: 0,
+    };
+
+    #[test]
+    fn a_recalled_message_leaves_the_batch_without_its_neighbours() {
+        let mut buffer = BatchBuffer::default();
+        buffer.append(20001, 10_001, 7, "被撤回的那句", 0, false);
+        buffer.append(20001, 10_002, 8, "别人还在说的话", 0, false);
+
+        let removed = buffer.retract(&[crate::recall::Recalled {
+            message: crate::recall::MessageRef::group(20001, 7),
+            owner: 10_001,
+        }]);
+        assert_eq!(removed, 1, "只摘掉被撤回的那一条");
+
+        let ready = buffer.take_ready(NOW, |_| false);
+        let messages: Vec<&str> = ready
+            .iter()
+            .map(|(_, taken)| taken.messages.as_str())
+            .collect();
+        assert_eq!(messages, vec!["别人还在说的话"], "同批里别人的话照旧");
+    }
+
+    #[test]
+    fn a_batch_left_empty_by_a_recall_is_dropped() {
+        let mut buffer = BatchBuffer::default();
+        buffer.append(0, 10_001, 2, "只剩这一句", 0, false);
+        assert_eq!(
+            buffer.retract(&[crate::recall::Recalled {
+                message: crate::recall::MessageRef::private(2),
+                owner: 10_001,
+            }]),
+            1
+        );
+        assert!(
+            buffer.take_ready(NOW, |_| false).is_empty(),
+            "空批次不该被交出去"
+        );
     }
 }
