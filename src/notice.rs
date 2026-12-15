@@ -231,6 +231,8 @@ fn absorb(notice: &NoticePayload) {
         0 => util::now_secs(),
         time => time,
     };
+    // 她自己的禁言是"说不说得话"的事实：先记状态，再写感官
+    note_mute(&event, cfg.self_qq, at);
     let name = |user_id: u64, group_id: u64| describe(user_id, group_id, &cfg);
     let line = feeling(&event, cfg.self_qq, name, at);
     crate::mind::stream::push(
@@ -260,6 +262,23 @@ fn retract(event: &Event) {
             group_id: who.group_id,
             message_id: *message_id,
         });
+    }
+}
+
+/// 记下她自己的禁言状态：群里的批次线程在调用模型前读它
+///
+/// 通知带时长时到点自动恢复；没带时长时等到解禁通知。别人的禁言只进感官，
+/// 不改她的发言状态。
+fn note_mute(event: &Event, self_qq: u64, at: u64) {
+    match event {
+        Event::Muted { who, secs, .. } if who.user_id == self_qq && who.group_id > 0 => {
+            crate::mute::on_muted(who.group_id, *secs, at.saturating_mul(1000));
+        }
+        Event::Unmuted { who, .. } if who.user_id == self_qq && who.group_id > 0 => {
+            crate::mute::on_unmuted(who.group_id);
+        }
+        Event::KickedOut { group_id, .. } => crate::mute::on_unmuted(*group_id),
+        _ => {}
     }
 }
 

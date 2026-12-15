@@ -1,6 +1,6 @@
 # 逐文件源码索引
 
-下面列出当前工作树中 `src/` 的 185 个 Rust 文件、`frontend/src/` 的 30 个视图与 `App.vue`（测试函数不纳入说明）。体量变化时以 `rg --files` 为准；先按目录阅读，再用 `rg` 反查调用关系。
+下面列出当前工作树中 `src/` 的 186 个 Rust 文件、`frontend/src/` 的 30 个视图与 `App.vue`（测试函数不纳入说明）。体量变化时以 `rg --files` 为准；先按目录阅读，再用 `rg` 反查调用关系。
 
 ## 根与基础
 
@@ -16,6 +16,7 @@
 | `src/log_files.rs` | 滚动日志保留：按 mtime 清理过期文件，文件名白名单与读路径共用 |
 | `src/request.rs` | 好友申请与群邀请：`Kind`/`Entry`/`Ledger`、附言剥 CQ + 滤壳、台账落盘、NapCat 决策 |
 | `src/recall.rs` | 撤回摘除：`MessageRef`/`Recalled`/`Ledger`、30 分钟台账与上限、待摘除队列、删工作记忆行 |
+| `src/mute.rs` | 群禁言状态：`on_muted`/`on_unmuted`/`is_muted`，按群保存截止时刻，`CachedJson` 落盘 `mute.json`，到点自动失效 |
 
 ## 消息与体验
 

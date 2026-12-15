@@ -3,7 +3,7 @@
 ## 项目概况
 
 - **语言**：Rust
-- **模块数量**：41 个顶层模块（`src/lib.rs` 的 `mod` 声明；不含 `#[cfg(test)]` 的 `tests` 与两个 feature stub）
+- **模块数量**：42 个顶层模块（`src/lib.rs` 的 `mod` 声明；不含 `#[cfg(test)]` 的 `tests` 与两个 feature stub）
 - **功能定位**：QQ 聊天机器人插件，具备 AI 对话、记忆系统、向量检索、防注入、情绪系统等功能
 
 ---
@@ -225,6 +225,7 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 | 提醒 | `reminder/` | 用户委托的到点提醒：`提醒我:` 命令 + 模型工具 `set_reminder`（把人话理解成绝对时刻，换算成七段 cron 落库）；状态库持久化，独立 30s 节拍投递并补发停运期间错过的提醒；频率防护（提前量/间隔/名额/日上限/字数/滤壳）在落库前拦截；管理面为管理员命令 `提醒列表`、`删除提醒` 与 WebUI「管理 → 提醒」（服务端分页） |
 | NapCat 通知 | `notice.rs` | 订阅 `luo9_notice`，主循环只做非阻塞转交，解析/落盘/回戳都在独立线程。事件模型：戳一戳（写感官并按 `notice.poke_back_cooldown_secs` 回戳）、撤回、进退群、禁言/解禁、她自己被移出群；`notice.ambient_events` 可关掉"群里的动静"，关于她自己的事不受影响 |
 | 撤回摘除 | `recall.rs` | 撤回台账：消息进批次时登记 `(群号, 消息号) → 工作记忆行`；撤回发生时删掉工作记忆那一行，并请主循环把批次里那一行也摘掉——她仍感觉得到"有人撤回了消息"，但那句话不再是话头 |
+| 群禁言静默 | `mute.rs` | 记下她在哪些群被禁言（带截止时刻或等解禁）；`notice` 写入、群批次决策前读取，禁言期间仍听群里的历史与感官，但不调用模型、不尝试发言；状态落 `mute.json` 重启不丢 |
 | 好友申请与群邀请 | `request.rs` | 订阅 `luo9_request`：加好友 / 邀请她进群 / 进群申请写进感官；附言剥 CQ、按字符截断并过滤壳；待处理台账落 `requests.json`，WebUI「系统 → 申请」由管理员同意/拒绝，再调 `set_friend_add_request` / `set_group_add_request` |
 | 人物档案 | `person_info/` | 用户关系、记忆点、群昵称 |
 | 视觉处理 | `vision/` | 图片 CQ 码解析、图片 URL 提取 |
@@ -253,6 +254,6 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 
 ## 文件统计
 
-- Rust 源文件：185（`src/**/*.rs` 的口径，含 `src/config/structs/` 与 `src/db/` 的 `state_json.rs`、`emotion.rs`、`quota.rs`、`shadow.rs`、`audit.rs`、`snapshot.rs`，以及 `src/util/jsonl.rs`、`src/util/ingest.rs`、`src/recall.rs`、`src/anti_injection/scan.rs`、`src/notice/tests.rs`、`src/request/tests.rs`、`src/schedule/store/tests.rs`、`src/conversation/perception/tests.rs`、`src/vision/tests.rs` 与 `src/anti_injection/patterns/tables/` 的三个表文件）
+- Rust 源文件：186（`src/**/*.rs` 的口径，含 `src/config/structs/` 与 `src/db/` 的 `state_json.rs`、`emotion.rs`、`quota.rs`、`shadow.rs`、`audit.rs`、`snapshot.rs`，以及 `src/util/jsonl.rs`、`src/util/ingest.rs`、`src/recall.rs`、`src/mute.rs`、`src/anti_injection/scan.rs`、`src/notice/tests.rs`、`src/request/tests.rs`、`src/schedule/store/tests.rs`、`src/conversation/perception/tests.rs`、`src/vision/tests.rs` 与 `src/anti_injection/patterns/tables/` 的三个表文件）
 - 配置结构体字段：200+
 - 数据持久化文件：JSON 格式，存储在 `data_dir()`

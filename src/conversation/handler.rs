@@ -252,10 +252,42 @@ fn record_group_history(group_id: u64, utterances: &[GroupUtterance], max_histor
     }
 }
 
+/// 把一批原始消息转成她读得懂的群发言（消息段转写、@ 还原、真实到达时刻）
+fn group_utterances(group_id: u64, user_msgs: &[GroupBatch]) -> Vec<GroupUtterance> {
+    user_msgs
+        .iter()
+        .map(|batch| GroupUtterance {
+            user_id: batch.user_id,
+            // perceive_batch_message 已把 CQ 富文本归一、把 @ 还原成人名
+            text: perceive_batch_message(
+                group_id,
+                batch.user_id,
+                &batch.taken.messages,
+                &batch.taken.entry_ids,
+            ),
+            // @ 的判定必须走原始文本，归一化后 parse 不出 `[CQ:at,qq=…]`
+            at_targets: crate::conversation::turn::at_targets(&batch.taken.messages),
+            // 用真实到达时刻排序：工作记忆时间戳只有秒级精度，
+            // 同一秒内两个人的话谁先谁后会退化成哈希顺序
+            ts: batch.first_arrival(),
+            ts_ms: batch.sort_key_ms(),
+        })
+        .collect()
+}
+
 /// 群聊批次处理：危机筛选 → 配额 → 表达 → 落地
 pub(crate) fn process_group_batch(group_id: u64, user_msgs: &[GroupBatch]) {
     let cfg = config::get();
     let self_qq = cfg.self_qq;
+
+    // ── 她自己在群里被禁言：话照听，但不调用模型、不尝试发注定失败的消息 ──
+    if crate::mute::is_muted(group_id, crate::util::now_millis()) {
+        let utterances = group_utterances(group_id, user_msgs);
+        record_group_history(group_id, &utterances, cfg.conversation.max_history);
+        observe_group_utterances(group_id, &utterances, false);
+        debug!(group_id, "mute: 被禁言，跳过表达决策");
+        return;
+    }
 
     // ── 危机消息强制回应（绕过配额与沉默冷却） ──
     let mut crisis_utterances: Vec<GroupUtterance> = Vec::new();
@@ -345,25 +377,7 @@ pub(crate) fn process_group_batch(group_id: u64, user_msgs: &[GroupBatch]) {
 
     // 沉默冷却的判定放在轮次焦点之后（见下）——被点名时冷却不能挡
 
-    let utterances: Vec<GroupUtterance> = user_msgs
-        .iter()
-        .map(|batch| GroupUtterance {
-            user_id: batch.user_id,
-            // perceive_batch_message 已把 CQ 富文本归一、把 @ 还原成人名
-            text: perceive_batch_message(
-                group_id,
-                batch.user_id,
-                &batch.taken.messages,
-                &batch.taken.entry_ids,
-            ),
-            // @ 的判定必须走原始文本，归一化后 parse 不出 `[CQ:at,qq=…]`
-            at_targets: crate::conversation::turn::at_targets(&batch.taken.messages),
-            // 用真实到达时刻排序：工作记忆时间戳只有秒级精度，
-            // 同一秒内两个人的话谁先谁后会退化成哈希顺序
-            ts: batch.first_arrival(),
-            ts_ms: batch.sort_key_ms(),
-        })
-        .collect();
+    let utterances = group_utterances(group_id, user_msgs);
     record_group_history(group_id, &utterances, cfg.conversation.max_history);
 
     // 轮次焦点：这批消息在跟谁说话（确定性判定，只用 @ / 名字 / 跟进关系）。
@@ -412,6 +426,28 @@ pub(crate) fn process_group_batch(group_id: u64, user_msgs: &[GroupBatch]) {
     }
 }
 
+/// 把这批群发言写进她的感官；返回她是否正在睡（睡着就不再进入表达决策）
+///
+/// 被禁言时也走这里：话照听、感官照留，只是不调用模型、不尝试开口。
+fn observe_group_utterances(group_id: u64, utterances: &[GroupUtterance], crisis: bool) -> bool {
+    let asleep = crate::mind::is_night() && !crisis;
+    for u in utterances {
+        // 这里是进入长期 mind stream 的最后一道身份包装：必须带 QQ，不能只带昵称。
+        let display_name = crate::person_info::get_display_name(u.user_id, group_id)
+            .unwrap_or_else(|| "群友".into());
+        let speaker = format!("[QQ:{}|{}]", u.user_id, display_name);
+        let mut perception = crate::mind::transcribe_message(&speaker, u.ts, &u.text, false);
+        if asleep {
+            perception.push_str("（她在睡梦中，还没看到这条）");
+        }
+        crate::mind::stream::push(
+            crate::mind::StreamEvent::new(crate::mind::StreamKind::Sensation, perception)
+                .with_about(u.user_id),
+        );
+    }
+    asleep
+}
+
 /// 表达调用 + 回复落地/沉默簿记
 ///
 /// `crisis` 为 true 时绕过夜间门控（真正的危机不会被"她睡着了"挡住）。
@@ -431,23 +467,7 @@ fn speak_and_deliver_group(
     crate::conversation::interruption::begin(group_id);
 
     // ── 感知入流（含夜间标记）+ 夜间门控：她真的睡了 ──
-    let asleep = crate::mind::is_night() && !crisis;
-    for u in utterances {
-        // 这里是进入长期 mind stream 的最后一道身份包装：必须带 QQ，不能只带昵称。
-        let display_name = crate::person_info::get_display_name(u.user_id, group_id)
-            .unwrap_or_else(|| "群友".into());
-        let speaker = format!("[QQ:{}|{}]", u.user_id, display_name);
-        let mut perception = crate::mind::transcribe_message(&speaker, u.ts, &u.text, false);
-        if asleep {
-            perception.push_str("（她在睡梦中，还没看到这条）");
-        }
-        crate::mind::stream::push(
-            crate::mind::StreamEvent::new(crate::mind::StreamKind::Sensation, perception)
-                .with_about(u.user_id),
-        );
-    }
-
-    if asleep {
+    if observe_group_utterances(group_id, utterances, crisis) {
         debug!(group_id, "handler: 她在睡觉，群消息留到早上");
         return;
     }
