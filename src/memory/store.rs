@@ -24,6 +24,25 @@ pub(crate) struct MemoryEntry {
     pub emotional_impact: Option<f32>,
 }
 
+impl MemoryEntry {
+    /// 新建一条记忆：创建与最后访问同为 `now`，访问计数从 1 开始
+    pub(crate) fn new(
+        content: &str,
+        importance: Importance,
+        now: u64,
+        emotional_impact: Option<f32>,
+    ) -> Self {
+        Self {
+            content: content.to_string(),
+            importance,
+            created: now,
+            last_accessed: now,
+            access_count: 1,
+            emotional_impact,
+        }
+    }
+}
+
 // ── 无内存缓存，直接读写磁盘 ─────────────────────────────────────
 
 // ── 文件路径 ────────────────────────────────────────────────────

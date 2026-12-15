@@ -79,6 +79,47 @@ pub(crate) struct Config {
     pub humanity: HumanityConfig,
 }
 
+/// 兜底默认值：与 `config.example.yaml` 保持同一组值
+///
+/// 配置文件读不出来 / 解析失败时使用；新增字段时这里与模板必须一起更新
+/// （`config::access` 的模板同步测试会抓住任何遗漏）。
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            search: Default::default(),
+            reminder: ReminderConfig::default(),
+            notice: NoticeConfig::default(),
+            api_key: String::new(),
+            base_url: "https://api.deepseek.com".into(),
+            model: "deepseek-chat".into(),
+            bot_name: default_bot_name(),
+            prompts: default_prompts(),
+            self_qq: 0,
+            admin_qq: 0,
+            darling_qq: 0,
+            ai: AiConfig::default(),
+            conversation: ConversationConfig::default(),
+            memory: MemoryConfig::default(),
+            emotion: EmotionConfig::default(),
+            proactive: ProactiveConfig::default(),
+            style: StyleConfig::default(),
+            vision: VisionConfig::default(),
+            embedding: EmbeddingConfig::default(),
+            messages: Messages::default(),
+            log: LogConfig::default(),
+            admin: AdminConfig::default(),
+            anti_injection: AntiInjectionConfig::default(),
+            quota: QuotaConfig::default(),
+            sticker: StickerConfig::default(),
+            whitelist: Vec::new(),
+            blacklist: Vec::new(),
+            auto_start_users: Vec::new(),
+            auto_start_groups: Vec::new(),
+            humanity: HumanityConfig::default(),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub(crate) struct AiConfig {
     #[serde(default = "default_frequency_penalty")]

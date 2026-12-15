@@ -16,7 +16,10 @@ const EMBEDDING_DIMENSION: usize = 2048;
 const EMBEDDING_TIMEOUT_SECS: u64 = 10;
 
 /// 调用多模态向量化 API，对单个文本生成向量
-fn embed_single(text: &str) -> Option<Vec<f32>> {
+///
+/// 请求形状与响应解析在这里只写一份；调用方只决定用哪个 agent
+/// （后台补向量用 10 秒硬超时，查询向量沿用 `ai.request_timeout`）。
+pub(crate) fn request_embedding(text: &str, agent: &ureq::Agent) -> Option<Vec<f32>> {
     let cfg = crate::config::get();
 
     let url = format!(
@@ -46,13 +49,7 @@ fn embed_single(text: &str) -> Option<Vec<f32>> {
 
     debug!(model = %cfg.embedding.model, "embedding: sending request");
 
-    // 10 秒超时 + 复用连接池：一批文本会连续发 N 次请求，
-    // 每次重新握手在"后台补向量"这个场景下纯属浪费
-    let agent = crate::util::agent(crate::util::AgentSpec::requiring_success(
-        EMBEDDING_TIMEOUT_SECS,
-    ));
-
-    let resp_str = match crate::util::post_json(&agent, &url, &cfg.embedding.api_key, &json_body) {
+    let resp_str = match crate::util::post_json(agent, &url, &cfg.embedding.api_key, &json_body) {
         Ok(body) => body,
         Err(error) => {
             warn!(error = %error, "embedding: request failed");
@@ -95,6 +92,14 @@ fn embed_single(text: &str) -> Option<Vec<f32>> {
     debug!(model = %cfg.embedding.model, len = vec.len(), "embedding: completed");
 
     Some(vec)
+}
+
+/// 后台补向量：10 秒超时 + 复用连接池（一批文本连续发 N 次请求）
+fn embed_single(text: &str) -> Option<Vec<f32>> {
+    let agent = crate::util::agent(crate::util::AgentSpec::requiring_success(
+        EMBEDDING_TIMEOUT_SECS,
+    ));
+    request_embedding(text, &agent)
 }
 
 /// 批量生成 embedding（对每个文本单独调用多模态 API）

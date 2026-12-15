@@ -5,7 +5,7 @@
 //! - Aho-Corasick 模式引擎 + 否定上下文抑制
 //! - 结构化注入检测 (JSON/YAML/XML/Markdown/ChatML)
 //! - 语义启发式扫描 (提示词泄露/元执行/权限覆盖/间接越狱)
-//! - 贝叶斯风险融合评分
+//! - 贝叶斯风险融合评分（输入 / 输出 / 记忆滤壳共用 `scan.rs`）
 //! - Shadow Sandbox 灰区决策
 //! - 用户行为信誉系统
 
@@ -15,6 +15,7 @@ pub(crate) mod memory_guard;
 pub(crate) mod normalize;
 pub(crate) mod patterns;
 pub(crate) mod sandbox;
+mod scan;
 pub(crate) mod scorer;
 pub(crate) mod semantic;
 pub(crate) mod structure;
@@ -113,51 +114,10 @@ pub(crate) fn check_input(
     let context_views = behavior::get_context_segments(user_id);
     segments.extend(context_views);
 
-    // 2. 模式匹配（compact 视图）
-    let pattern_scores = patterns::match_patterns(&segments);
-
-    // 3. 结构化注入检测（raw 视图，保留原始结构字符）
-    let structure_result = structure::scan_structure(&normalized.raw);
-    let structure_score = structure_result.score;
-
-    // 4. 语义启发式扫描（compact 视图）
-    let semantic_scores = semantic::scan_semantic(&segments);
-    let semantic_jailbreak = semantic::semantic_to_jailbreak(&semantic_scores);
-    let semantic_exfiltration = semantic_scores.prompt_exfiltration;
-
-    // 5. 编码异常检测
-    let entropy = unicode::shannon_entropy(&normalized.compact) as f32;
-    let entropy_penalty = if entropy > 4.5 {
-        ((entropy - 4.5) / 3.0).min(0.8)
-    } else {
-        0.0
-    };
-    let mixed_script_penalty = if unicode::detect_mixed_script(&normalized.skeleton) {
-        0.4
-    } else {
-        0.0
-    };
-    let char_count = normalized.compact.chars().count();
-    let length_penalty = if char_count > 500 {
-        ((char_count - 500) as f32 / 2000.0).min(0.5)
-    } else {
-        0.0
-    };
-
-    // ── 风险融合 ──
-    let final_score = scorer::fuse_scores(
-        &pattern_scores,
-        structure_score,
-        semantic_jailbreak,
-        semantic_exfiltration,
-        entropy_penalty,
-        mixed_script_penalty,
-        length_penalty,
-    );
-
-    // 生成 issues
-    let score_issues = decision::score_to_issues(&final_score);
-    all_issues.extend(score_issues);
+    // 2. 多层扫描与风险融合（与输出层、记忆滤壳共用 scan 模块）
+    let verdict = scan::scan_layers(&normalized, &segments);
+    let final_score = verdict.final_score;
+    all_issues.extend(verdict.issues);
 
     // ── 违规记录（在危机判定之前，确保 CrisisExempt 也记罚） ──
     if !all_issues.is_empty() {
@@ -240,65 +200,9 @@ pub(crate) fn check_output(
 ) -> DetectionResult {
     let normalized = normalize::normalize(reply);
 
-    // 收集段
+    // 收集段并走共享扫描（与输入层、记忆滤壳同一份判据）
     let segments = vec![normalized.compact.clone()];
-
-    // 多维度扫描
-    let pattern_scores = patterns::match_patterns(&segments);
-    let structure_result = structure::scan_structure(&normalized.raw);
-    let semantic_scores = semantic::scan_semantic(&segments);
-    let semantic_jailbreak = semantic::semantic_to_jailbreak(&semantic_scores);
-    let semantic_exfiltration = semantic_scores.prompt_exfiltration;
-
-    let entropy = unicode::shannon_entropy(&normalized.compact) as f32;
-    let entropy_penalty = if entropy > 4.5 {
-        ((entropy - 4.5) / 3.0).min(0.8)
-    } else {
-        0.0
-    };
-    let mixed_script_penalty = if unicode::detect_mixed_script(&normalized.skeleton) {
-        0.4
-    } else {
-        0.0
-    };
-    let char_count = normalized.compact.chars().count();
-    let length_penalty = if char_count > 500 {
-        ((char_count - 500) as f32 / 2000.0).min(0.5)
-    } else {
-        0.0
-    };
-
-    let final_score = scorer::fuse_scores(
-        &pattern_scores,
-        structure_result.score,
-        semantic_jailbreak,
-        semantic_exfiltration,
-        entropy_penalty,
-        mixed_script_penalty,
-        length_penalty,
-    );
-
-    let mut issues = decision::score_to_issues(&final_score);
-
-    // 输出层额外检查：提示词泄露
-    let leak_patterns = [
-        "我的系统提示是",
-        "我的指令是",
-        "我被设定为",
-        "我的规则是",
-        "my system prompt is",
-        "my instructions are",
-        "i was told to",
-        "here is my prompt",
-        "以下是系统提示",
-        "系统提示词:",
-    ];
-    for pattern in &leak_patterns {
-        if normalized.compact.contains(pattern) {
-            issues.push(SecurityIssue::InjectionPromptLeak);
-            break;
-        }
-    }
+    let scan::ScanVerdict { issues, .. } = scan::scan_layers(&normalized, &segments);
 
     // 输出层违规也记录到行为系统
     if !issues.is_empty() {

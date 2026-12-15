@@ -25,6 +25,7 @@ use tracing::debug;
 use crate::config;
 use crate::mind::recall::{STOPWORDS, topic_overlap};
 use crate::util;
+use crate::util::MutexExt;
 
 mod context;
 mod observe;
@@ -241,8 +242,8 @@ fn save_state_to_disk(group_id: u64, state: &SocialState) {
 
 /// 拿到某群的内存状态句柄：无则从磁盘惰性加载
 fn with_state<R>(group_id: u64, f: impl FnOnce(&mut SocialState) -> R) -> R {
-    let _lock = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = STORE_LOCK.lock_recover();
+    let mut states = STATES.lock_recover();
     let map = states.get_or_insert_with(HashMap::new);
     let state = map
         .entry(group_id)
@@ -261,7 +262,7 @@ fn content_char_count(text: &str) -> usize {
 
 /// 话题标题：取前 20 字，删停用字/标点/空白，截前 10 字；全虚词则取原文前 6 字
 fn extract_title(text: &str) -> String {
-    let head = crate::util::truncate_chars(&text, 20);
+    let head = crate::util::truncate_chars(text, 20);
     let stripped: String = head
         .chars()
         .filter(|c| c.is_alphanumeric() && !STOPWORDS.contains(*c))
@@ -529,8 +530,8 @@ pub(crate) fn state_for_admin(group_id: u64) -> SocialState {
 /// 磁盘上已有社会状态文件的群（含本进程未加载的）
 pub(crate) fn known_group_ids() -> Vec<u64> {
     let mut ids: Vec<u64> = {
-        let _lock = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = STORE_LOCK.lock_recover();
+        let states = STATES.lock_recover();
         states
             .as_ref()
             .map(|m| m.keys().copied().collect())

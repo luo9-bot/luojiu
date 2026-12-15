@@ -15,7 +15,7 @@ use std::sync::Mutex;
 use tracing::{debug, info};
 
 use crate::config;
-use crate::util::{self, JsonFile};
+use crate::util::{self, JsonFile, MutexExt};
 
 /// 活跃目标上限：她不会同时追着一百件事
 const MAX_ACTIVE_GOALS: usize = 8;
@@ -174,7 +174,7 @@ pub(crate) fn add_goal(
 ) -> Option<WishGoal> {
     let text = clean_text(text)?;
     let priority = priority.clamp(1, 10);
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = STORE_LOCK.lock_recover();
     let mut store = load_store();
 
     // 父目标必须存在且活着
@@ -232,7 +232,7 @@ pub(crate) fn add_goal(
 
 /// 更新目标进度（0~100）
 pub(crate) fn set_goal_progress(goal_id: u64, progress: u8) -> bool {
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = STORE_LOCK.lock_recover();
     let mut store = load_store();
     let Some(goal) = store.goals.iter_mut().find(|g| g.id == goal_id) else {
         return false;
@@ -257,7 +257,7 @@ pub(crate) fn set_goal_progress(goal_id: u64, progress: u8) -> bool {
 
 /// 目标收尾：实现了，或者放下了
 pub(crate) fn close_goal(goal_id: u64, achieved: bool) -> bool {
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = STORE_LOCK.lock_recover();
     let mut store = load_store();
     let Some(goal) = store.goals.iter_mut().find(|g| g.id == goal_id) else {
         return false;
@@ -293,7 +293,7 @@ fn goal_due(goal: &WishGoal, now: u64) -> bool {
 /// 定时器只兑现不产生意愿：这里提醒的是她自己立下的期限。
 pub(crate) fn sync_due_to_wake(now: u64) {
     let due: Vec<WishGoal> = {
-        let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = STORE_LOCK.lock_recover();
         let mut store = load_store();
         let due: Vec<WishGoal> = store
             .goals
@@ -340,7 +340,7 @@ fn retain_finished_goals(store: &mut WishStore) {
 pub(crate) fn add_idea(text: &str, excitement: u8, source: WishSource) -> Option<WishIdea> {
     let text = clean_text(text)?;
     let excitement = excitement.clamp(1, 10);
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = STORE_LOCK.lock_recover();
     let mut store = load_store();
 
     if let Some(existing) = store
@@ -426,7 +426,7 @@ pub(crate) fn context_block(with_id: bool) -> Option<String> {
     if !config::get().humanity.wish_enabled {
         return None;
     }
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = STORE_LOCK.lock_recover();
     let store = load_store();
 
     let mut goals: Vec<&WishGoal> = store

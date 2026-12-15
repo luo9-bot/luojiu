@@ -86,14 +86,7 @@ pub(crate) fn handle_memory(
             };
             let now = crate::util::now_secs();
             let mut mem = store::load_user_memory(uid);
-            mem.entries.push(MemoryEntry {
-                content: content.to_string(),
-                importance,
-                created: now,
-                last_accessed: now,
-                access_count: 1,
-                emotional_impact: None,
-            });
+            mem.entries.push(MemoryEntry::new(content, importance, now, None));
             store::save_user_memory(uid, &mem);
             ok(serde_json::json!({"ok": true}))
         }

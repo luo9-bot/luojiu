@@ -2,6 +2,7 @@
 
 use std::sync::{Mutex, MutexGuard};
 
+use crate::util::MutexExt;
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
@@ -93,8 +94,7 @@ static STORE_LOCK: Mutex<()> = Mutex::new(());
 
 fn store_lock() -> MutexGuard<'static, ()> {
     STORE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .lock_recover()
 }
 
 fn store_path() -> std::path::PathBuf {
@@ -186,7 +186,7 @@ pub(crate) fn note_user_message(user_id: u64, group_id: u64, message: &str) {
             task.review_at = now;
             task.progress.push(format!(
                 "对方回复：{}",
-                crate::util::truncate_chars(&message, 40)
+                crate::util::truncate_chars(message, 40)
             ));
             task.progress.truncate(MAX_PROGRESS_LINES);
             changed = true;

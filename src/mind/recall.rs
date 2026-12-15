@@ -14,6 +14,7 @@
 
 use crate::mind::stream::{self, StreamKind};
 use crate::util;
+use crate::util::MutexExt;
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -55,15 +56,13 @@ pub(crate) fn recall_id(user_id: u64, group_id: u64, content: &str) -> String {
 
 pub(crate) fn is_completed(id: &str) -> bool {
     completed_store()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .lock_recover()
         .contains_key(id)
 }
 
 pub(crate) fn completed_at(id: &str) -> Option<u64> {
     completed_store()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .lock_recover()
         .get(id)
         .copied()
 }
@@ -75,8 +74,7 @@ pub(crate) fn complete_turn(ids: &[String]) {
     }
     let now = util::now_secs();
     let mut store = completed_store()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .lock_recover();
     let mut updated = store.clone();
     for id in ids {
         updated.entry(id.clone()).or_insert(now);
@@ -101,8 +99,7 @@ pub(crate) fn release_turn(ids: &[String]) {
     }
     let mut recent = RECENT_RECALLS
         .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .lock_recover();
     for id in ids {
         recent.remove(id);
     }
@@ -159,8 +156,7 @@ fn should_emit(user_id: u64, group_id: u64, content: &str) -> bool {
     }
     let mut recent = RECENT_RECALLS
         .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .lock_recover();
     recent.retain(|_, ts| now.saturating_sub(*ts) < RECALL_COOLDOWN_SECS);
     if recent.contains_key(&key) {
         return false;

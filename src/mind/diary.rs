@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use tracing::warn;
 
 use crate::config;
-use crate::util::{self, JsonFile};
+use crate::util::{self, JsonFile, MutexExt};
 
 /// 日记容量上限：索引里的条目数（她的日记不删，但给 admin 一次量级警告线）
 const MAX_ENTRIES: usize = 20_000;
@@ -56,7 +56,7 @@ pub(crate) fn add(entries: Vec<DiaryEntry>) {
     if entries.is_empty() {
         return;
     }
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = STORE_LOCK.lock_recover();
     let mut index = load_index();
     let mut md_appends: Vec<(std::path::PathBuf, String)> = Vec::new();
 

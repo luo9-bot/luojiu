@@ -4,6 +4,7 @@
 //! This module must never change a decision, prompt, memory, personality, or config.
 //! Raw messages, user IDs, and group IDs are deliberately excluded from the dataset.
 
+use crate::util::{RwLockReadExt, RwLockWriteExt};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -94,8 +95,7 @@ fn summary_lock() -> &'static RwLock<Summary> {
 
 fn set_worker_status(status: &str) {
     summary_lock()
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .write_recover()
         .status = status.to_string();
 }
 
@@ -121,8 +121,7 @@ fn public_event(event: &Value) -> Value {
 /// Small, bounded in-memory report. The WebUI never rescans the whole JSONL file.
 pub(crate) fn report() -> Value {
     let snapshot = summary_lock()
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .read_recover()
         .clone();
     let pass_rate = if snapshot.event_count > 0 {
         Some(snapshot.pass_count as f64 / snapshot.event_count as f64)
@@ -165,8 +164,7 @@ fn sender() -> Option<&'static SyncSender<Observation>> {
                         summary.push(&event);
                     }
                     *summary_lock()
-                        .write()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = summary;
+                        .write_recover() = summary;
 
                     // 先确认目标可追加：坏了在启动时报一次错，而不是每条观测失败一次
                     if let Err(error) = util::ensure_appendable(&path) {
@@ -176,24 +174,21 @@ fn sender() -> Option<&'static SyncSender<Observation>> {
                     }
                     {
                         let mut snapshot = summary_lock()
-                            .write()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            .write_recover();
                         snapshot.status = "ready".to_string();
                     }
 
                     while let Ok(observation) = rx.recv() {
                         if let Err(error) = util::append_json(&path, &observation) {
                             let mut snapshot = summary_lock()
-                                .write()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                .write_recover();
                             snapshot.write_errors_since_start += 1;
                             warn!(%error, "growth_lab: observation write failed");
                             continue;
                         }
                         if let Ok(value) = serde_json::to_value(&observation) {
                             summary_lock()
-                                .write()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .write_recover()
                                 .push(&value);
                         }
                     }
@@ -249,15 +244,13 @@ pub(crate) fn observe_speak_gate(
             TrySendError::Full(_) => {
                 // Telemetry is best-effort; never block or alter the gate decision.
                 summary_lock()
-                    .write()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .write_recover()
                     .dropped_events_since_start += 1;
             }
             TrySendError::Disconnected(_) => {
                 // The worker has stopped unexpectedly. Surface the loss without log spam.
                 let mut summary = summary_lock()
-                    .write()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    .write_recover();
                 summary.status = "error".to_string();
                 summary.write_errors_since_start += 1;
             }

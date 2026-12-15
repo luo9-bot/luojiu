@@ -78,7 +78,7 @@ pub(crate) fn add_with_impact(
 ) {
     let self_qq = crate::config::get().self_qq;
     if self_qq > 0 && user_id == self_qq {
-        debug!(user_id, content = %crate::util::truncate_chars(&content, 40), "memory: skipped (self_qq)");
+        debug!(user_id, content = %crate::util::truncate_chars(content, 40), "memory: skipped (self_qq)");
         return;
     }
 
@@ -88,7 +88,7 @@ pub(crate) fn add_with_impact(
         Importance::Normal => "normal",
     };
     let now = crate::util::now_secs();
-    let content_preview = crate::util::truncate_chars(&content, 40);
+    let content_preview = crate::util::truncate_chars(content, 40);
 
     if group_id == 0 {
         // 用户全局记忆
@@ -100,14 +100,7 @@ pub(crate) fn add_with_impact(
             info!(user_id, content = %content_preview, "memory: saved to JSON (update, global)");
             return;
         }
-        mem.entries.push(MemoryEntry {
-            content: content.to_string(),
-            importance,
-            created: now,
-            last_accessed: now,
-            access_count: 1,
-            emotional_impact,
-        });
+        mem.entries.push(MemoryEntry::new(content, importance, now, emotional_impact));
         crate::memory::store::save_user_memory(user_id, &mem);
         info!(user_id, content = %content_preview, "memory: saved (global)");
     } else {
@@ -119,14 +112,7 @@ pub(crate) fn add_with_impact(
             debug!(user_id, group_id, content = %content_preview, "memory: updated existing (group-user)");
             return;
         }
-        mem.entries.push(MemoryEntry {
-            content: content.to_string(),
-            importance,
-            created: now,
-            last_accessed: now,
-            access_count: 1,
-            emotional_impact,
-        });
+        mem.entries.push(MemoryEntry::new(content, importance, now, emotional_impact));
         crate::memory::store::save_group_user_memory(group_id, user_id, &mem);
         info!(user_id, group_id, content = %content_preview, "memory: saved (group-user)");
     }

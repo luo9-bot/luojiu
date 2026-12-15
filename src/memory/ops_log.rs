@@ -34,7 +34,7 @@ pub(crate) fn record(
     importance: &str,
     detail: &str,
 ) {
-    let preview = crate::util::truncate_chars(&content, 80);
+    let preview = crate::util::truncate_chars(content, 80);
     let entry = OpsLogEntry {
         timestamp: crate::util::now_secs(),
         operation: operation.to_string(),

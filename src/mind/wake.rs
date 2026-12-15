@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::{debug, info, warn};
 
 use crate::config;
-use crate::util::{self, JsonFile};
+use crate::util::{self, JsonFile, MutexExt};
 use crate::voice::WakeTurn;
 
 /// 意图堆存储路径
@@ -147,7 +147,7 @@ fn save_plans(plans: &[WakePlan]) {
 
 /// 挂起一个想起
 pub(crate) fn add(plan: WakePlan) {
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = STORE_LOCK.lock_recover();
     let mut plans = load_plans();
     plans.push(plan);
     // 容量教养：最旧的 Idle 先让位
@@ -167,7 +167,7 @@ fn remove_by_id(plans: &mut Vec<WakePlan>, id: u64) {
 
 /// 到期的想起（紧迫的在前，同级按到期时间）
 pub(crate) fn due(now: u64) -> Vec<WakePlan> {
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = STORE_LOCK.lock_recover();
     let mut plans: Vec<WakePlan> = load_plans()
         .into_iter()
         .filter(|p| p.due_at <= now)
@@ -178,7 +178,7 @@ pub(crate) fn due(now: u64) -> Vec<WakePlan> {
 
 /// 全部想起（admin API 用，按到期时间排序）
 pub(crate) fn all() -> Vec<WakePlan> {
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = STORE_LOCK.lock_recover();
     let mut plans = load_plans();
     plans.sort_by_key(|p| p.due_at);
     plans
@@ -186,7 +186,7 @@ pub(crate) fn all() -> Vec<WakePlan> {
 
 /// 她目前惦记的、关于某人的心事（原话列表，供感官包"你惦记的"字段）
 pub(crate) fn pending_reasons_for(user_id: u64) -> Vec<String> {
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = STORE_LOCK.lock_recover();
     let now = util::now_secs();
     load_plans()
         .into_iter()
@@ -214,7 +214,7 @@ pub(crate) fn is_night() -> bool {
 
 /// 确保存在一个每日睡前整理的想起（今天 23:30，东八区）
 pub(crate) fn ensure_daily_digest(now: u64) {
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = STORE_LOCK.lock_recover();
     let mut plans = load_plans();
     let horizon = now + 48 * 3600;
     if plans
@@ -306,7 +306,7 @@ pub(crate) fn tick() -> Vec<(WakePlan, WakeProduct)> {
                     plan_id = plan.id,
                     attempts, delay, "wake: 回神失败，退避重试"
                 );
-                let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                let _guard = STORE_LOCK.lock_recover();
                 let mut plans = load_plans();
                 if let Some(p) = plans.iter_mut().find(|p| p.id == plan.id) {
                     p.attempts = attempts;
@@ -319,7 +319,7 @@ pub(crate) fn tick() -> Vec<(WakePlan, WakeProduct)> {
             info!(plan_id = plan.id, kind = ?plan.kind, "wake: 回神完成");
         }
         {
-            let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let _guard = STORE_LOCK.lock_recover();
             let mut plans = load_plans();
             remove_by_id(&mut plans, plan.id);
             save_plans(&plans);

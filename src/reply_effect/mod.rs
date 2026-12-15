@@ -5,6 +5,7 @@ mod store;
 
 use std::sync::{Mutex, OnceLock};
 
+use crate::util::MutexExt;
 use scoring::{calculate_asi, should_finalize};
 pub(crate) use store::*;
 
@@ -23,8 +24,7 @@ pub(crate) fn record_reply(
     archive_reply_id: Option<i64>,
 ) {
     let _guard = store_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .lock_recover();
     let mut s = load_store();
     let now = crate::util::now_secs();
     s.records.retain(|r| {
@@ -49,8 +49,7 @@ pub(crate) fn record_reply(
 
 pub(crate) fn observe_message(group_id: u64, user_id: u64, message: &str) {
     let _guard = store_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .lock_recover();
     let mut s = load_store();
     let now = crate::util::now_secs();
     let mut changed = false;
@@ -110,8 +109,7 @@ pub(crate) fn observe_message(group_id: u64, user_id: u64, message: &str) {
                 ((0.45 * behavior + 0.35 * relational + 0.20 * (1.0 - friction)) * 100.0).round();
 
             let _guard = store_lock()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                .lock_recover();
             let mut store = load_store();
             if let Some(saved) = store.records.iter_mut().find(|saved| {
                 saved.group_id == record.group_id

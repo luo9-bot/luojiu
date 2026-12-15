@@ -1,6 +1,6 @@
 # 逐文件源码索引
 
-下面列出当前工作树中 `src/` 的 181 个 Rust 文件、`frontend/src/` 的 30 个视图与 `App.vue`（测试函数不纳入说明）。体量变化时以 `rg --files` 为准；先按目录阅读，再用 `rg` 反查调用关系。
+下面列出当前工作树中 `src/` 的 185 个 Rust 文件、`frontend/src/` 的 30 个视图与 `App.vue`（测试函数不纳入说明）。体量变化时以 `rg --files` 为准；先按目录阅读，再用 `rg` 反查调用关系。
 
 ## 根与基础
 
@@ -21,7 +21,7 @@
 
 | 目录 | 文件 |
 | --- | --- |
-| `conversation` | `mod.rs` 路由和命令；`handler.rs` 批次处理；`batch.rs` 过期分发；`attention.rs` 注意力；`perception.rs` 感知；`observe.rs` 一条消息→一段感知；`drift.rs` 注意力漂移；`history.rs` 私聊历史落盘；`turn.rs` 单轮形状；`interruption.rs` 打断 |
+| `conversation` | `mod.rs` 路由和命令；`handler.rs` 批次处理；`batch.rs` 过期分发；`attention.rs` 注意力；`perception.rs` 感知（`perception/tests.rs` 单测）；`observe.rs` 一条消息→一段感知；`drift.rs` 注意力漂移；`history.rs` 私聊历史落盘；`turn.rs` 单轮形状；`interruption.rs` 打断 |
 | `voice` | `mod.rs` 语音合一、上下文注入、模型输出解析和回神结果；`prompt.rs` 提示装配；`tools.rs` 工具 schema 与执行；`digest.rs` 睡前整理层（日记/人物/愿望工具） |
 | `working_memory` | `mod.rs` 类型出口；`operations.rs` 群短期消息 CRUD、窗口和归档 |
 | `conversation_end` | 告别/确认词预筛和工具判断 |
@@ -51,13 +51,13 @@
 
 | 目录 | 文件 |
 | --- | --- |
-| `anti_injection` | `mod.rs` 管线；`unicode.rs` 字符；`normalize.rs` 归一化；`patterns.rs` 模式引擎；`patterns/tables/` 词表与权重（`mod.rs` 类型与再导出，`strong.rs`/`weak.rs`/`combo.rs` 三张表）；`structure.rs` 结构；`semantic.rs` 语义；`scorer.rs` 评分；`decision.rs` 决策；`sandbox.rs` 灰区；`behavior.rs` 信誉；`memory_guard.rs` 记忆/内心保护 |
+| `anti_injection` | `mod.rs` 管线；`scan.rs` 三层共享扫描（输入/输出/记忆滤壳共用）；`unicode.rs` 字符；`normalize.rs` 归一化；`patterns.rs` 模式引擎；`patterns/tables/` 词表与权重（`mod.rs` 类型与再导出，`strong.rs`/`weak.rs`/`combo.rs` 三张表）；`structure.rs` 结构；`semantic.rs` 语义；`scorer.rs` 评分；`decision.rs` 决策；`sandbox.rs` 灰区；`behavior.rs` 信誉；`memory_guard.rs` 记忆/内心保护 |
 | `sender` | `mod.rs` 出口；`send.rs` 发送；`segments.rs` 分段清理；`timing.rs` 延迟 |
 | `sticker` | `mod.rs` 发送/VLM；`manager.rs` 注册、选择、维护；`vlm.rs` 内容过滤/描述/网格合图；`store.rs` 存储 |
-| `vision` | `mod.rs` 图片 CQ/URL 解析 |
+| `vision` | `mod.rs` 图片 CQ/URL 解析（`tests.rs` 单测） |
 | `emoji` | `mod.rs` emoji 识别、移除和纯 emoji 判断 |
 | `quota` | `mod.rs` 出口；`store.rs` 配额存储；`segment.rs` 时段；`interest.rs` 兴趣 |
-| `schedule` | `mod.rs` 出口；`store.rs` 日/周/月计划和目标 |
+| `schedule` | `mod.rs` 出口；`store.rs` 日/周/月计划和目标（`store/tests.rs` 单测） |
 | `personal_tasks` | `mod.rs` 个人任务提取、到期复查、提醒 |
 | `cron` | `mod.rs` 任务事件与回复中 cron 解析 |
 | `reminder` | `mod.rs` 提醒命令与 `set_reminder` 工具；`cron.rs` 七段 cron 换算与下一次排程 |

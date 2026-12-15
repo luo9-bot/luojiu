@@ -20,6 +20,7 @@ use super::segments::{clean_reply, normalize_segment_sep, split_segments};
 use super::timing::ResponseTiming;
 use crate::anti_injection;
 use crate::config;
+use crate::util::MutexExt;
 
 /// 每条会话（群或私聊）的发送锁
 ///
@@ -39,7 +40,7 @@ fn conversation_key(group_id: u64, user_id: u64) -> u64 {
 /// 取得该会话的发送锁；等待时打印一次告警（正常情况不该等）
 fn lock_conversation(key: u64) -> MutexGuard<'static, ()> {
     let cell: &'static Mutex<()> = {
-        let mut locks = send_locks().lock().unwrap_or_else(|e| e.into_inner());
+        let mut locks = send_locks().lock_recover();
         locks
             .entry(key)
             .or_insert_with(|| Box::leak(Box::new(Mutex::new(()))))
@@ -48,7 +49,7 @@ fn lock_conversation(key: u64) -> MutexGuard<'static, ()> {
         Ok(guard) => guard,
         Err(_) => {
             warn!(key, "sender: 上一条还在发，等它发完");
-            cell.lock().unwrap_or_else(|e| e.into_inner())
+            cell.lock_recover()
         }
     }
 }

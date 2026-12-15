@@ -198,45 +198,10 @@ pub(crate) fn generate_query_embedding(query: &str) -> Option<Vec<f32>> {
         return None;
     }
 
-    let url = format!(
-        "{}/embeddings/multimodal",
-        cfg.embedding.base_url.trim_end_matches('/')
-    );
-
-    let request_body = serde_json::json!({
-        "model": cfg.embedding.model,
-        "input": [{ "type": "text", "text": query }],
-        "encoding_format": "float",
-        "dimensions": 2048
-    });
-
-    let json_body = serde_json::to_string(&request_body).ok()?;
-
     // 超时来自 `ai.request_timeout`：embedding 也在消息处理路径上，
     // 一个没有上限的请求会把整个串行队列拖住
-    let resp_str = crate::util::post_json(
-        &crate::ai::no_error_agent(),
-        &url,
-        &cfg.embedding.api_key,
-        &json_body,
-    )
-    .ok()?;
-
-    let v: serde_json::Value = serde_json::from_str(&resp_str).ok()?;
-
-    let embedding = v
-        .get("data")
-        .and_then(|d| d.get("embedding"))
-        .and_then(|e| e.as_array())?;
-
-    let vec: Vec<f32> = embedding
-        .iter()
-        .map(|v| v.as_f64().unwrap_or(0.0) as f32)
-        .collect();
-
-    if vec.is_empty() {
-        return None;
-    }
+    let vec =
+        crate::memory::embedding::request_embedding(query, &crate::ai::no_error_agent())?;
 
     // 缓存结果（内存 + 磁盘）
     cache_query_embedding(query.to_string(), vec.clone());
