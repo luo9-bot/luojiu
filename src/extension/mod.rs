@@ -9,6 +9,7 @@ use tracing::{info, warn};
 
 use crate::config;
 
+mod market;
 mod runtime;
 
 const STATE_FILE: &str = "extensions/state.json";
@@ -108,6 +109,8 @@ pub(crate) struct MarketSnapshot {
     pub source: String,
     pub entries: Vec<MarketEntry>,
     pub error: Option<String>,
+    pub refreshing: bool,
+    pub updated_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -299,11 +302,9 @@ fn record(manifest: ExtensionManifest, enabled: bool, source: &str) -> Extension
 }
 pub(crate) fn initialize() {
     let _ = state();
-    runtime::start_enabled_extensions(&load_external_manifests());
-    info!(
-        count = load_external_manifests().len(),
-        "extension: registry initialized"
-    );
+    let manifests = load_external_manifests();
+    runtime::start_enabled_extensions(&manifests);
+    info!(count = manifests.len(), "extension: registry initialized");
 }
 
 pub(crate) struct ShutdownGuard;
@@ -331,7 +332,7 @@ pub(crate) fn snapshot() -> ExtensionSnapshot {
     extensions.sort_by_key(|e| e.manifest.ui.as_ref().map(|ui| ui.order).unwrap_or(999));
     ExtensionSnapshot {
         extensions,
-        market: market_snapshot(),
+        market: market::snapshot(),
         configs: read_configs(),
     }
 }
@@ -388,9 +389,7 @@ pub(crate) fn dispatch_event(json: &str) {
     runtime::dispatch_event(json);
 }
 pub(crate) fn set_enabled(id: &str, value: bool) -> Result<ExtensionSnapshot, String> {
-    if !builtin_manifests().iter().any(|m| m.id == id)
-        && !load_external_manifests().iter().any(|m| m.id == id)
-    {
+    if !known_extension(id) {
         return Err(format!("未知扩展: {id}"));
     }
     let mut state = state()
@@ -413,11 +412,7 @@ pub(crate) fn set_enabled(id: &str, value: bool) -> Result<ExtensionSnapshot, St
 }
 
 pub(crate) fn set_config(id: &str, value: Value) -> Result<ExtensionSnapshot, String> {
-    if !snapshot()
-        .extensions
-        .iter()
-        .any(|extension| extension.manifest.id == id)
-    {
+    if !known_extension(id) {
         return Err(format!("未知扩展: {id}"));
     }
     let mut configs = read_configs();
@@ -425,38 +420,14 @@ pub(crate) fn set_config(id: &str, value: Value) -> Result<ExtensionSnapshot, St
     persist_configs(&configs)?;
     Ok(snapshot())
 }
-fn market_snapshot() -> MarketSnapshot {
-    let source = std::env::var("LUO9_EXTENSION_MARKET_URL").unwrap_or_default();
-    if source.trim().is_empty() {
-        return MarketSnapshot {
-            configured: false,
-            source,
-            entries: Vec::new(),
-            error: None,
-        };
-    }
-    match crate::util::get_text(&source) {
-        Ok(raw) => match serde_json::from_str::<Vec<MarketEntry>>(&raw) {
-            Ok(entries) => MarketSnapshot {
-                configured: true,
-                source,
-                entries,
-                error: None,
-            },
-            Err(error) => MarketSnapshot {
-                configured: true,
-                source,
-                entries: Vec::new(),
-                error: Some(format!("市场目录解析失败: {error}")),
-            },
-        },
-        Err(error) => MarketSnapshot {
-            configured: true,
-            source,
-            entries: Vec::new(),
-            error: Some(format!("市场目录读取失败: {error}")),
-        },
-    }
+fn known_extension(id: &str) -> bool {
+    builtin_manifests().iter().any(|m| m.id == id)
+        || load_external_manifests().iter().any(|m| m.id == id)
+}
+
+pub(crate) fn refresh_market() -> ExtensionSnapshot {
+    market::refresh();
+    snapshot()
 }
 #[cfg(test)]
 fn parse_market_entry(value: &Value) -> Option<MarketEntry> {

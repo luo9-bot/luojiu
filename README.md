@@ -518,9 +518,13 @@ data/plugin_ai_chat/extensions/example.weather/
 ]
 ```
 
-后端接口为 `GET /api/extensions`、`GET /api/extensions/:id` 和
-`POST /api/extensions/:id/toggle`、`PUT /api/extensions/:id/config`。WebUI 只依赖这组接口，后续新增扩展类型时无需再
-修改导航外壳；扩展可声明自己的能力和管理入口。
+市场目录在后台刷新并缓存到数据目录的 `extensions/market-cache.json`：`GET /api/extensions`
+只返回已安装扩展与上次缓存，不等待上游网络；目录过期（5 分钟）或失败后（60 秒重试）自动刷新，
+刷新失败保留上次目录并在 `market.error` 中提示。`market` 额外返回 `refreshing` 与 `updated_at`。
+
+后端接口为 `GET /api/extensions`、`GET /api/extensions/:id`、
+`POST /api/extensions/market/refresh`、`POST /api/extensions/:id/toggle`、`PUT /api/extensions/:id/config`。
+WebUI 只依赖这组接口，后续新增扩展类型时无需再修改导航外壳；扩展可声明自己的能力和管理入口。
 
 ### 视频第三方扩展
 

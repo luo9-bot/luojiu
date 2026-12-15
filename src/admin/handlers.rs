@@ -18,6 +18,9 @@ pub(crate) fn handle_extensions(
             .find(|item| item.manifest.id == id)
             .map(|item| ok(serde_json::to_value(item).unwrap_or_default()))
             .unwrap_or_else(|| err(404, "extension not found")),
+        (Method::Post, Some("market")) if segs.get(1) == Some(&"refresh") => {
+            ok(serde_json::to_value(crate::extension::refresh_market()).unwrap_or_default())
+        }
         (Method::Put, Some(id)) if segs.get(1) == Some(&"config") => {
             let value: serde_json::Value = match parse_json(body) {
                 Ok(value) => value,

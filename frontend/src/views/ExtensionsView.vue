@@ -6,13 +6,13 @@
         <h1>扩展中心</h1>
         <p>统一管理内置能力、外部扩展和可接入的市场目录。</p>
       </div>
-      <button class="btn btn-secondary" @click="load" :disabled="loading">刷新目录</button>
+      <button class="btn btn-secondary" @click="refreshMarket" :disabled="loading || market?.refreshing">{{ market?.refreshing ? '刷新中…' : '刷新目录' }}</button>
     </div>
 
     <div v-if="error" class="card error-card">{{ error }}</div>
-    <div v-if="loading" class="card empty">正在读取扩展注册表…</div>
+    <div v-if="loading && !extensions.length" class="card empty">正在读取扩展注册表…</div>
 
-    <template v-else>
+    <template v-if="extensions.length || !loading">
       <div class="stats-row">
         <div class="card stat-card"><span>已注册</span><strong>{{ extensions.length }}</strong></div>
         <div class="card stat-card"><span>运行中</span><strong>{{ activeCount }}</strong></div>
@@ -51,21 +51,27 @@
 
       <div class="card">
         <div class="card-header"><h3>市场目录</h3><span class="tag" :class="market?.configured ? 'tag-success' : 'tag-warning'">{{ market?.configured ? '已配置' : '待配置' }}</span></div>
-        <div v-if="market?.error" class="error-card">{{ market.error }}</div>
-        <div v-else-if="!market?.entries?.length" class="empty">市场目录尚未配置。设置 LUO9_EXTENSION_MARKET_URL 后，这里会显示你自己的扩展源。</div>
-        <div v-else class="market-list">
-          <div v-for="entry in market.entries" :key="entry.id" class="market-item">
-            <div><strong>{{ entry.name }}</strong><p>{{ entry.description }}</p></div>
-            <span class="extension-meta">v{{ entry.version }} · {{ entry.author }}</span>
+        <div v-if="!market?.configured" class="empty">市场目录尚未配置。设置 LUO9_EXTENSION_MARKET_URL 后，这里会显示你自己的扩展源。</div>
+        <template v-else>
+          <div v-if="market.error" class="market-warning">
+            刷新失败：{{ market.error }}<span v-if="market.entries?.length">；以下为上次缓存的目录</span>
           </div>
-        </div>
+          <div v-if="market.refreshing" class="market-refreshing">正在后台刷新市场目录，已安装扩展不受影响。</div>
+          <div v-if="market.entries?.length" class="market-list">
+            <div v-for="entry in market.entries" :key="entry.id" class="market-item">
+              <div><strong>{{ entry.name }}</strong><p>{{ entry.description }}</p></div>
+              <span class="extension-meta">v{{ entry.version }} · {{ entry.author }}</span>
+            </div>
+          </div>
+          <div v-else-if="!market.refreshing && !market.error" class="empty">市场目录为空。</div>
+        </template>
       </div>
     </template>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api } from '../api.js'
 
 const extensions = ref([])
@@ -73,6 +79,7 @@ const market = ref(null)
 const query = ref('')
 const loading = ref(false)
 const error = ref('')
+let pollTimer = null
 
 const activeCount = computed(() => extensions.value.filter(item => item.enabled).length)
 const externalCount = computed(() => extensions.value.filter(item => item.kind === 'external').length)
@@ -89,24 +96,48 @@ function statusLabel(item) {
   return item.status || '未知'
 }
 
+function applySnapshot(data) {
+  extensions.value = data.extensions || []
+  market.value = data.market || null
+}
+
+function schedulePoll() {
+  if (pollTimer || !market.value?.refreshing) return
+  pollTimer = setTimeout(async () => {
+    pollTimer = null
+    await load()
+  }, 1200)
+}
+
 async function load() {
   loading.value = true
   error.value = ''
   try {
     const data = await api('/api/extensions')
-    extensions.value = data.extensions || []
-    market.value = data.market || null
+    applySnapshot(data)
   } catch (cause) { error.value = cause.message || '读取扩展目录失败' }
-  finally { loading.value = false }
+  finally { loading.value = false; schedulePoll() }
+}
+
+async function refreshMarket() {
+  loading.value = true
+  error.value = ''
+  try {
+    const data = await api('/api/extensions/market/refresh', { method: 'POST', body: '{}' })
+    applySnapshot(data)
+  } catch (cause) { error.value = cause.message || '刷新市场目录失败' }
+  finally { loading.value = false; schedulePoll() }
 }
 
 async function toggle(item) {
   try {
     const data = await api('/api/extensions/' + encodeURIComponent(item.id) + '/toggle', { method: 'POST', body: JSON.stringify({ enabled: !item.enabled }) })
-    extensions.value = data.extensions || []
-    market.value = data.market || market.value
+    applySnapshot(data)
+    schedulePoll()
   } catch (cause) { error.value = cause.message || '更新扩展状态失败' }
 }
+
+onBeforeUnmount(() => { if (pollTimer) clearTimeout(pollTimer) })
 
 onMounted(load)
 </script>
@@ -137,6 +168,8 @@ h1 { margin:5px 0; font-size:26px; font-weight:500; }
 .extension-meta,.muted { color:var(--text-3); font-size:11px; }
 .permission-line { color:var(--text-3); font-size:11px; margin-top:5px; }
 .tag-row { flex-wrap:wrap; min-height:24px; }
+.market-warning { color:var(--warning); background:var(--warning-subtle); padding:10px 12px; border-radius:var(--radius-sm); margin-bottom:10px; font-size:13px; }
+.market-refreshing { color:var(--text-2); font-size:12px; margin-bottom:8px; }
 .market-list { display:flex; flex-direction:column; gap:8px; }
 .market-item { display:flex; justify-content:space-between; gap:16px; padding:12px; border-bottom:1px solid var(--border-light); }
 .market-item p { margin:4px 0 0; color:var(--text-2); font-size:13px; }

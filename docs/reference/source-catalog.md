@@ -62,7 +62,7 @@
 | `personal_tasks` | `mod.rs` 个人任务提取、到期复查、提醒 |
 | `cron` | `mod.rs` 任务事件与回复中 cron 解析 |
 | `reminder` | `mod.rs` 提醒命令与 `set_reminder` 工具；`cron.rs` 七段 cron 换算与下一次排程 |
-| `extension` | `mod.rs` 内置能力与 manifest 扩展登记；`runtime.rs` 扩展运行时的宿主交互 |
+| `extension` | `mod.rs` 内置能力与 manifest 扩展登记；`runtime.rs` 扩展运行时的宿主交互；`market.rs` 市场目录后台刷新与本地缓存 |
 | `util` | `fs.rs` 原子文件；`json.rs` JSON；`jsonl.rs` append-only 行文件；`http.rs` HTTP；`regex.rs` 正则；`sync.rs` 锁恢复；`ingest.rs` 主循环→工作线程的转交队列；`text.rs` 文本；`time.rs` 时间；`mod.rs` 出口 |
 
 ## 状态、运行时与管理台
