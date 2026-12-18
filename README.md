@@ -287,7 +287,7 @@ NapCat 的 `luo9_request` 主题接进同一条感官：有人加她、有人邀
 | `person_info/` | 人物档案：QQ 身份、关系、记忆点 |
 | `emoji/` | Unicode emoji 过滤与纯 emoji 判定 |
 | `emotion/` | 情绪系统（10 种状态、时间衰减） |
-| `crisis/` | 危机检测（关键词粗筛 + AI 判断，无频率限制） |
+| `crisis/` | 危机检测（关键词粗筛 + AI 看原话二次判定，后台线程执行；无频率限制） |
 | `reply_effect/` | 回复效果追踪 + ASI 评分 + LLM Judge |
 | `learner/` | 表达学习（情境→表达模式、黑话挖掘） |
 | `sticker/` | 表情包系统（VLM 网格选择、自动收集、内容过滤） |

@@ -9,6 +9,8 @@
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info};
 
+use crate::emotion::EmotionState;
+
 /// 危机等级
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, PartialOrd, Default)]
 pub(crate) enum CrisisLevel {
@@ -136,43 +138,60 @@ pub(crate) fn detect_crisis_ai(message: &str) -> Option<CrisisLevel> {
 
 // ── 危机状态更新 ────────────────────────────────────────────────
 
-/// 更新危机等级并返回是否需要立即干预
+/// 关键词候选 → AI 二次确认；返回最终等级（None 表示不触发干预）。
 ///
-/// 流程：
-/// 1. 关键词匹配到候选信号 → 调用 AI 二次判断
-/// 2. AI 判断 → 按置信度决定是否升级
-/// 3. AI 不可用时（API 失败）→ 降级到关键词判断，但 Mild 不触发干预
-/// 4. 无频率限制——对每个消息独立判断，不因历史触发而忽略
+/// AI 不可用时的降级规则保持不变：Severe 候选降为 Mild，Mild 候选不干预。
+fn resolved_level(candidate: CrisisLevel, ai_result: Option<CrisisLevel>) -> CrisisLevel {
+    if !candidate.is_crisis() {
+        return CrisisLevel::None;
+    }
+    ai_result.unwrap_or(match candidate {
+        CrisisLevel::Severe => CrisisLevel::Mild,
+        _ => CrisisLevel::None,
+    })
+}
+
+/// 评估一条消息并推进该用户的危机状态；返回推进后的等级。
+///
+/// 关键词只做候选；真正的等级由 AI 看这条**原话**二次确认。这里包含模型调用，
+/// 只能在后台线程执行，不能进 1ms 主循环。
+pub(crate) fn evaluate_and_update(user_id: u64, message: &str) -> CrisisLevel {
+    let current = crate::emotion::get_state(user_id).crisis_level;
+    let candidate = detect_crisis(message);
+    if current.is_crisis() {
+        if candidate.is_crisis() {
+            return current;
+        }
+        // 已经在危机状态：无候选信号的干净消息只推进降级计数，不重复调模型
+        update_crisis(user_id, CrisisLevel::None);
+        return crate::emotion::get_state(user_id).crisis_level;
+    }
+    let ai_result = candidate.is_crisis().then(|| detect_crisis_ai(message)).flatten();
+    let confirmed = resolved_level(candidate, ai_result);
+    update_crisis(user_id, confirmed);
+    crate::emotion::get_state(user_id).crisis_level
+}
+
+/// 更新危机等级并返回是否需要立即干预。
+///
+/// 传入的 `level` 必须已经过 AI 确认（或为 None）；本函数只推进状态机，
+/// 不调用模型，因此可以在主循环之外安全地执行。
 pub(crate) fn update_crisis(user_id: u64, level: CrisisLevel) -> bool {
     let mut state = crate::emotion::get_state(user_id);
     let now = crate::util::now_secs();
+    if level == CrisisLevel::None && state.crisis_level == CrisisLevel::None {
+        return false;
+    }
+    let should_intervene = apply_level(user_id, &mut state, level, now);
+    crate::emotion::update_state(user_id, state);
+    should_intervene
+}
 
+/// 把已确认的等级写入状态机；返回是否需要立即干预。
+/// 纯状态转移：不碰磁盘，也不调用模型。
+fn apply_level(user_id: u64, state: &mut EmotionState, level: CrisisLevel, now: u64) -> bool {
     if level != CrisisLevel::None {
-        // 关键词命中 → 调用 AI 二次判定
-        let ai_result = detect_crisis_ai(&format!(
-            "用户 {} 的消息触发了危机关键词，需要判断",
-            user_id
-        ));
-
-        // 如果 AI 判定可用，使用 AI 结果
-        let final_level = if let Some(ai_level) = ai_result {
-            ai_level
-        } else {
-            // AI 不可用（API 失败等），降级为关键词判断
-            // Mild 不触发干预（避免误报），Severe 按关键词触发（安全优先）
-            match level {
-                CrisisLevel::Severe => {
-                    debug!(user_id, "crisis: AI 不可用，按关键词 Severe 处理");
-                    CrisisLevel::Mild // 降级到 Mild 以降低影响
-                }
-                CrisisLevel::Mild => {
-                    debug!(user_id, "crisis: AI 不可用，关键词 Mild 跳过干预");
-                    return false; // 不干预
-                }
-                CrisisLevel::None => return false,
-            }
-        };
-
+        let final_level = level;
         // ── 升级 ──
         if final_level > state.crisis_level
             || (final_level == state.crisis_level && final_level != CrisisLevel::None)
@@ -181,7 +200,7 @@ pub(crate) fn update_crisis(user_id: u64, level: CrisisLevel) -> bool {
             state.last_crisis_detected = now;
             state.crisis_clean_count = 0;
 
-            let should_intervene = match final_level {
+            return match final_level {
                 CrisisLevel::Severe => {
                     info!(user_id, "crisis: Severe 干预 (AI confirmed)");
                     state.last_crisis_intervention = now;
@@ -200,12 +219,7 @@ pub(crate) fn update_crisis(user_id: u64, level: CrisisLevel) -> bool {
                 }
                 CrisisLevel::None => false,
             };
-            crate::emotion::update_state(user_id, state);
-            return should_intervene;
         }
-
-        // AI 判定不升级，保持现状
-        crate::emotion::update_state(user_id, state);
         return false;
     }
 
@@ -237,7 +251,61 @@ pub(crate) fn update_crisis(user_id: u64, level: CrisisLevel) -> bool {
         }
         CrisisLevel::None => {}
     }
-
-    crate::emotion::update_state(user_id, state);
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ai_failure_keeps_the_documented_fallback() {
+        assert_eq!(resolved_level(CrisisLevel::Mild, None), CrisisLevel::None);
+        assert_eq!(resolved_level(CrisisLevel::Severe, None), CrisisLevel::Mild);
+        assert_eq!(
+            resolved_level(CrisisLevel::Mild, Some(CrisisLevel::Severe)),
+            CrisisLevel::Severe
+        );
+        assert_eq!(
+            resolved_level(CrisisLevel::None, Some(CrisisLevel::Severe)),
+            CrisisLevel::None
+        );
+    }
+
+    #[test]
+    fn confirmed_severe_sets_state_and_intervenes() {
+        let mut state = EmotionState::default();
+        let now = 10_000;
+        assert!(apply_level(7, &mut state, CrisisLevel::Severe, now));
+        assert_eq!(state.crisis_level, CrisisLevel::Severe);
+        assert_eq!(state.last_crisis_intervention, now);
+        assert_eq!(state.last_crisis_detected, now);
+        assert_eq!(state.crisis_clean_count, 0);
+    }
+
+    #[test]
+    fn confirmed_mild_respects_intervention_cooldown() {
+        let mut state = EmotionState::default();
+        state.last_crisis_intervention = 10_000 - MILD_INTERVENTION_COOLDOWN;
+        let now = 10_000;
+        assert!(apply_level(7, &mut state, CrisisLevel::Mild, now));
+        assert_eq!(state.crisis_level, CrisisLevel::Mild);
+        assert_eq!(state.last_crisis_intervention, now);
+
+        let too_soon = now + MILD_INTERVENTION_COOLDOWN - 1;
+        assert!(!apply_level(7, &mut state, CrisisLevel::Mild, too_soon));
+        assert_eq!(state.last_crisis_intervention, now);
+    }
+
+    #[test]
+    fn clean_messages_downgrade_after_cooldown() {
+        let mut state = EmotionState::default();
+        state.crisis_level = CrisisLevel::Mild;
+        state.last_crisis_detected = 1_000;
+        let now = 1_000 + MILD_COOLDOWN;
+        (0..MILD_CLEAN_MSG).for_each(|_| {
+            assert!(!apply_level(7, &mut state, CrisisLevel::None, now));
+        });
+        assert_eq!(state.crisis_level, CrisisLevel::None);
+    }
 }

@@ -69,7 +69,7 @@ pub(crate) fn process_message(user_id: u64, message: &str) {
     crate::conversation::history::push(user_id, "user", &ai_message, max_history);
 
     // ── 感知入流 + 夜间门控：夜间是睡眠，不是免打扰（危机除外） ──
-    let crisis_level = crate::emotion::get_state(user_id).crisis_level;
+    let crisis_level = crate::crisis::evaluate_and_update(user_id, message);
     let asleep = crate::mind::is_night() && !crisis_level.is_crisis();
     // QQ 号是私聊身份的唯一锚点；昵称只负责可读性。这里进入 mind 后仍保留 QQ，
     // 避免昵称变化或同名用户造成长期经历串线。
@@ -296,14 +296,7 @@ pub(crate) fn process_group_batch(group_id: u64, user_msgs: &[GroupBatch]) {
         let user_id = &batch.user_id;
         let messages = &batch.taken.messages;
         let timestamps = &batch.taken.entry_ids;
-        let mut level = crate::emotion::get_state(*user_id).crisis_level;
-        if !level.is_crisis()
-            && crate::crisis::detect_crisis(messages).is_crisis()
-            && let Some(detected) = crate::crisis::detect_crisis_ai(messages)
-        {
-            level = detected;
-            crate::crisis::update_crisis(*user_id, level);
-        }
+        let level = crate::crisis::evaluate_and_update(*user_id, messages);
         if level.is_crisis() {
             warn!(user_id = *user_id, group_id, level = ?level, "crisis: 群聊危机信号，强制回应");
             let perceived = perceive_batch_message(group_id, *user_id, messages, timestamps);
