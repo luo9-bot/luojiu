@@ -7,7 +7,8 @@
 - `cargo check --all-targets --message-format=short`：0 error、0 warning。
 - `cargo test --lib`：全量单测；也可用模块前缀过滤，如 `cargo test --lib conversation::`。
 - `cargo clippy --all-targets --message-format=short`：改动较大时补跑。
-- `cd frontend && npm run build`：仅前端改动后需要。
+- `cargo build --release`：发布构建；`config.example.yaml` 通过 `include_str!` 嵌入，改模板后需重新编译。
+- `cd frontend && npm run build`：仅前端改动后需要；产物嵌入 `src/admin/ui.rs`，不要手动改构建产物。
 
 ## 提交前检查
 - `git status` / `git diff --stat` / `git diff --cached --name-only`：确认只包含本轮文件。

@@ -1,7 +1,7 @@
 # 架构速览
 
 ## 先看这里
-- 项目硬性规则与已知陷阱：`CLAUDE.md`
+- 项目规则索引：`AGENTS.md`；构建/测试/已知陷阱：`guides/build-test-debug.md`
 - 完整系统说明：`SYSTEM_OVERVIEW.md`
 - 本文件只回答「模块在哪、数据怎么流、改动前要知道什么」。
 
@@ -10,6 +10,7 @@
 - 群聊走 `src/conversation/mod.rs` → 感知/工作记忆/社会模型 → `BatchBuffer` 聚合 → `conversation/handler.rs` → `voice` → `ai::run_tool_loop` → `sender`。
 - 私聊走 `conversation/handler.rs::process_message`，同样复用 `voice` 与工具循环。
 - 所有模型调用最终进入 `src/ai/client.rs::chat_completion`（重试、熔断、用量统计的唯一入口）。
+- 消息处理主循环是 1ms tick 的非阻塞循环：embedding、定时任务（proactive / memory_review / 回神与睡前整理）、长超时模型调用链都必须在后台线程执行。
 
 ## 目录职责
 | 目录 | 职责 |
@@ -26,6 +27,8 @@
 | `src/admin/` | Web 管理后台路由与各领域 API |
 | `src/db/` | 唯一权威状态库（SQLite/WAL）与旧数据迁移 |
 
+入口与旁路文件：`src/lib.rs`（`plugin_main` 与周期维护编排）、`logging.rs`（插件自有日志管线）、`log_files.rs`（滚动日志清理）、`maintenance.rs`（后台维护节拍）、`notice.rs`（NapCat 通知）、`request.rs`（好友申请/群邀请）、`recall.rs`（撤回摘除）、`mute.rs`（群禁言）。
+
 ## 数据流要点
 - 群消息先做 CQ 归一、工作记忆、社会模型观察、防注入，再进批次；视觉在 `conversation/observe.rs` 处理。
 - 普通图片作为多模态内容直传主模型；表情包是独立消息类型，用 `[表情包: 描述]` 进入提示。
@@ -35,7 +38,8 @@
 ## 持久化
 - 状态库：`data/plugin_ai_chat/memory.db`（SQLite/WAL）。
 - JSON 状态文件在数据目录下；进程内不再维护用户/群缓存。
-- 配置：`config.example.yaml` 是默认值唯一来源，启动时 `include_str!` 解析。
+- 配置：`config.example.yaml` 是默认值唯一来源，启动时 `include_str!` 解析；`config::save()` 做类型化序列化 → 回读校验 → 原子落盘。
+- 不再使用进程内 USER_CACHE / GROUP_CACHE 等内存缓存；RECENTLY_INJECTED、RECENT_KEYWORD_EXTRACTS、USER_BEHAVIORS 等磁盘持久化并自动过期清理。
 
 ## 改动纪律
 - 不允许在 1ms 主循环里做网络、磁盘、数据库或长耗时操作。

@@ -10,7 +10,7 @@
 
 ## 提示词
 - 内置提示词在 `defaults/*.prompt`；用户可覆盖到 `prompts/`。
-- 修改 `defaults/*.prompt` 必须把旧文本放 `defaults/legacy/` 并追加到 `src/prompt/manager.rs` 的 `defaults()` 历史版本，否则老实例不会升级。
+- `src/prompt/manager.rs` 的 `defaults()` 是 `(名字, 当前内容, 历史版本列表)`；修改 `defaults/*.prompt` 必须把被替换的旧文本存到 `defaults/legacy/` 并追加进历史列表，否则已部署实例会把旧内置文本当“用户自定义”、永远不升级。
 - `defaults/voice.prompt` 是群聊/私聊表达主提示，`defaults/core_rules.prompt` 是输出规范；两者措辞直接影响真人感。
 
 ## 工具循环
