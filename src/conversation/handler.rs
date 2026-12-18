@@ -570,7 +570,7 @@ fn speak_and_deliver_group(
     // 联想：她能想起什么（以在场话题为线索，转述入流）
     let joined_text: String = utterances
         .iter()
-        .map(|u| crate::conversation::perception::without_placeholders(&u.text))
+        .map(|u| u.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
     let mut recall_ids = Vec::new();
@@ -590,7 +590,7 @@ fn speak_and_deliver_group(
     if primary > 0 && cfg.humanity.attention_enabled {
         let joined: String = utterances
             .iter()
-            .map(|u| crate::conversation::perception::without_placeholders(&u.text))
+            .map(|u| u.text.as_str())
             .collect::<Vec<_>>()
             .join("\n");
         let mut attn = crate::conversation::attention::load_attention();

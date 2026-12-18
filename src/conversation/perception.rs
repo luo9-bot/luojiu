@@ -129,8 +129,9 @@ const MARKDOWN_OPEN: &str = "[CQ:markdown,";
 
 /// 占位符的词头：与 [`segment_fact`] 生成的文字保持一致，
 /// 供"这条消息有没有可聊的内容"这类判定使用。
+/// 图片本身是对话内容（多模态模型直接阅读），不在这里当噪声剥掉。
 const PLACEHOLDER_PREFIXES: &[&str] = &[
-    "图片", "语音", "视频", "文件", "聊天记录", "卡片", "表情", "回复", "骰子", "猜拳", "戳一戳",
+    "语音", "视频", "文件", "聊天记录", "卡片", "表情", "回复", "骰子", "猜拳", "戳一戳",
 ];
 
 /// 把 `[CQ:markdown,content=…]` 换回它的正文（其余参数丢掉）
@@ -247,10 +248,10 @@ fn render_segments(segments: &[Segment], lookup: &dyn Fn(u64) -> Option<String>)
     out
 }
 
-/// 去掉所有"形状占位符"后的正文
+/// 去掉非图片形状占位符后的正文
 ///
-/// 只有形状没有内容的消息（纯语音、纯表情）是社交出席，但不携带话题信息：
-/// 社会世界模型据此不让它进线程模型。
+/// 纯语音、纯表情等只有形状没有正文的消息是社交出席，但不携带话题信息；
+/// 图片本身是对话内容，保留 `[图片]` 参与话题与门控，由多模态模型直接阅读。
 pub(crate) fn without_placeholders(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

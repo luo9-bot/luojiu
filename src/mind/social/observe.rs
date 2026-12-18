@@ -60,8 +60,8 @@ pub(crate) fn observe_event(
     p.attention = (p.attention + signal).clamp(0.0, 1.0);
     p.last_seen = ts;
 
-    // 纯噪声（哈哈哈、纯表情、[图片]）：是社交出席，但不携带话题信息。
-    // 只更新注意力与被忽略感，不进线程模型——避免垃圾线程碎片化。
+    // 纯噪声（哈哈哈、纯表情、非图片形状占位）：是社交出席，但不携带话题信息。
+    // 图片本身是内容，占位保留参与话题模型；只更新注意力与被忽略感。
     let text_core = crate::conversation::perception::without_placeholders(text);
     let core_chars = content_char_count(&text_core);
     let called_her = called_her(ctx, text);

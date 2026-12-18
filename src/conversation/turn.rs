@@ -31,8 +31,7 @@ pub(crate) struct UtteranceDigest {
 
 impl UtteranceDigest {
     fn from_utterance(u: &GroupUtterance) -> Self {
-        // 感知文本里的 [图片N] 等只是形状占位，不算“在说话”
-        let text = crate::conversation::perception::without_placeholders(&strip_cq_codes(&u.text));
+        let text = strip_cq_codes(&u.text);
         Self {
             user_id: u.user_id,
             at_targets: u.at_targets.clone(),
@@ -313,15 +312,12 @@ mod tests {
     }
 
     #[test]
-    fn normalized_image_placeholder_does_not_count_as_speaking() {
-        // 真实管线给的是 [图片1]，不是原始 CQ；纯图片也不能抢发言人
+    fn normalized_image_placeholder_counts_as_content_like_text() {
+        // 图片和文本走同一套发言人判定，不给纯图片加内容形状特判
         let batch = vec![u(11, "今晚打游戏吗", 100), u(22, "[图片1]", 101)];
         let focus = focus_batch(&batch, 999, "洛玖", &never);
-        assert_eq!(focus.primary, 11, "只发图的人不算在说话");
-        assert!(!focus.has_other_speakers(), "纯图片不产生第二发言人");
-        let only_image = vec![u(22, "[图片1]", 101)];
-        let focus = focus_batch(&only_image, 999, "洛玖", &never);
-        assert!(!focus.digests[0].has_text());
+        assert_eq!(focus.primary, 22, "发图也是在说话");
+        assert!(focus.has_other_speakers());
     }
 
     #[test]

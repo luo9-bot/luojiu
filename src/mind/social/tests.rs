@@ -94,10 +94,32 @@ fn pure_noise_never_spawns_threads() {
     let c = ctx();
     observe_event(&mut s, &c, 100, "今晚打游戏啊", 1_000);
     observe_event(&mut s, &c, 400, "哈哈哈哈哈哈", 1_100);
-    observe_event(&mut s, &c, 500, "[图片]", 1_200);
-    assert_eq!(s.topics.len(), 1, "纯笑声/图片不应开线程");
+    observe_event(&mut s, &c, 500, "[表情]", 1_200);
+    assert_eq!(s.topics.len(), 1, "纯笑声/表情不应开线程");
     // 但出席被记录
     assert!(s.participants.contains_key(&400));
+}
+
+#[test]
+fn images_are_content_not_noise() {
+    let mut s = SocialState::default();
+    let c = ctx();
+    observe_event(&mut s, &c, 100, "[图片]", 1_000);
+    assert_eq!(s.topics.len(), 1, "图片本身也是内容，应进入话题模型");
+    assert_eq!(s.topics[0].title, "图片");
+    let input = SpeakScoreInput {
+        utterances: &[(100, "[图片1]")],
+        battery_ratio: 1.0,
+        intimacy: 0.0,
+        addressing: 0.0,
+        spoke_within: Box::new(|_| false),
+        secs_since_spoke: Box::new(|| None),
+    };
+    let total = speak_score_breakdown(&s, 1_100, &input, "洛玖", 999).total;
+    assert!(
+        total >= DEFAULT_SPEAK_GATE,
+        "纯图片批次不该被门控按内容形状特判拦截：{total}"
+    );
 }
 
 #[test]
@@ -340,7 +362,7 @@ fn gate_still_filters_pure_noise() {
     // 只有她自己的疲劳与刚说过话——这一批不值得叫醒她。
     let state = SocialState::default();
     let input = SpeakScoreInput {
-        utterances: &[(100, "[图片]")],
+        utterances: &[(100, "哈哈哈哈")],
         battery_ratio: 0.3,
         intimacy: 0.0,
         addressing: 0.0,
