@@ -259,8 +259,34 @@ fn record_group_history(group_id: u64, utterances: &[GroupUtterance], max_histor
     }
 }
 
+/// 把一条群发言里的普通图片占位 `[图片N]` 改成整批全局编号。
+///
+/// 多个人各自发图时，各自从 `[图片1]` 开始会让模型分不清谁是谁的图；
+/// 表情包描述 `[图片N: desc]` 不参与编号，原样保留。
+fn renumber_group_images(text: &str, next_index: &mut usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("[图片") {
+        let after = &rest[start + "[图片".len()..];
+        let digits_len = after.bytes().take_while(|b| b.is_ascii_digit()).count();
+        let is_plain = digits_len > 0 && after.as_bytes().get(digits_len) == Some(&b']');
+        out.push_str(&rest[..start]);
+        if is_plain {
+            *next_index += 1;
+            out.push_str(&format!("[图片{}]", *next_index));
+            rest = &after[digits_len + 1..];
+        } else {
+            out.push_str("[图片");
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// 把一批原始消息转成她读得懂的群发言（消息段转写、@ 还原、真实到达时刻）
 fn group_utterances(group_id: u64, user_msgs: &[GroupBatch]) -> Vec<GroupUtterance> {
+    let mut next_image = 0usize;
     user_msgs
         .iter()
         .map(|batch| {
@@ -273,7 +299,7 @@ fn group_utterances(group_id: u64, user_msgs: &[GroupBatch]) -> Vec<GroupUtteran
             GroupUtterance {
                 user_id: batch.user_id,
                 // perceive_batch_message 已把 CQ 富文本归一、把 @ 还原成人名
-                text: perceived.text,
+                text: renumber_group_images(&perceived.text, &mut next_image),
                 images: perceived.images,
                 // @ 的判定必须走原始文本，归一化后 parse 不出 `[CQ:at,qq=…]`
                 at_targets: crate::conversation::turn::at_targets(&batch.taken.messages),
@@ -302,6 +328,7 @@ pub(crate) fn process_group_batch(group_id: u64, user_msgs: &[GroupBatch]) {
 
     // ── 危机消息强制回应（绕过配额与沉默冷却） ──
     let mut crisis_utterances: Vec<GroupUtterance> = Vec::new();
+    let mut crisis_next_image = 0usize;
 
     for batch in user_msgs {
         let user_id = &batch.user_id;
@@ -313,7 +340,7 @@ pub(crate) fn process_group_batch(group_id: u64, user_msgs: &[GroupBatch]) {
             let perceived = perceive_batch_message(group_id, *user_id, messages, timestamps);
             crisis_utterances.push(GroupUtterance {
                 user_id: *user_id,
-                text: perceived.text,
+                text: renumber_group_images(&perceived.text, &mut crisis_next_image),
                 images: perceived.images,
                 // @ 必须从原始文本取：perceive 已把 CQ 码还原成人名
                 at_targets: crate::conversation::turn::at_targets(messages),
@@ -731,4 +758,19 @@ fn capture_last_plan(group_id: u64, target_user: u64, about_user: u64) {
         plan.target_user = Some(target_user);
     }
     crate::mind::add_wake_plan(plan);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::renumber_group_images;
+
+    #[test]
+    fn renumbers_plain_placeholders_globally_and_keeps_sticker_desc() {
+        let mut next = 0;
+        let first = renumber_group_images("[图片1] [图片2] 看这个", &mut next);
+        assert_eq!(first, "[图片1] [图片2] 看这个");
+        let second = renumber_group_images("[图片1]\n[图片1: [照片] 描述]", &mut next);
+        assert_eq!(second, "[图片3]\n[图片1: [照片] 描述]");
+        assert_eq!(next, 3);
+    }
 }

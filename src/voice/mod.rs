@@ -65,23 +65,49 @@ pub(crate) enum VoiceAction {
 fn image_context_blocks<'a>(
     scope: image_context::Scope,
     speakers: impl Iterator<Item = (u64, &'a str)>,
-) -> (Vec<String>, Vec<String>) {
+) -> Vec<image_context::ImageContextBlock> {
     let now = crate::util::now_millis();
-    let mut lines: Vec<String> = Vec::new();
-    let mut images: Vec<String> = Vec::new();
+    let mut blocks: Vec<image_context::ImageContextBlock> = Vec::new();
     for (user_id, text) in speakers {
-        if let Some(block) = image_context::context_block(scope, user_id, text, now) {
-            if !lines.contains(&block.line) {
-                lines.push(block.line);
-            }
-            for image in block.images {
-                if !images.contains(&image) {
-                    images.push(image);
-                }
-            }
+        if let Some(block) = image_context::context_block(scope, user_id, text, now)
+            && !blocks.iter().any(|existing| existing.line == block.line)
+        {
+            blocks.push(block);
         }
     }
-    (lines, images)
+    blocks
+}
+
+/// 把指代绑定行写进 user 消息，并把对应图片源并进本轮图片列表；
+/// 绑定行会标出该图在这轮内容里的 `[图片N]`，多人多图时不再靠猜。
+fn append_image_context(
+    user_content: &mut String,
+    blocks: Vec<image_context::ImageContextBlock>,
+    turn_images: &mut Vec<String>,
+) {
+    let mut seen_lines: Vec<String> = Vec::new();
+    for block in blocks {
+        let mut line = block.line;
+        if !block.images.is_empty() {
+            let mut labels = Vec::new();
+            for image in block.images {
+                let index = match turn_images.iter().position(|existing| existing == &image) {
+                    Some(index) => index,
+                    None => {
+                        turn_images.push(image);
+                        turn_images.len() - 1
+                    }
+                };
+                labels.push(format!("[图片{}]", index + 1));
+            }
+            line.push_str(&format!("（对应的图：{}）", labels.join("、")));
+        }
+        if !seen_lines.contains(&line) {
+            user_content.push_str("\n\n");
+            user_content.push_str(&line);
+            seen_lines.push(line);
+        }
+    }
 }
 
 /// 群聊里一条待处理的发言
@@ -188,23 +214,15 @@ pub(crate) fn speak_group(
     }
     let new_perceptions = new_lines.join("\n");
     let mut user_content = stream_user_content(&new_perceptions);
-    let (context_lines, context_images) = image_context_blocks(
-        image_context::Scope::Group(group_id),
-        utterances.iter().map(|u| (u.user_id, u.text.as_str())),
-    );
     let mut turn_images: Vec<String> = utterances
         .iter()
         .flat_map(|u| u.images.iter().cloned())
         .collect();
-    for line in context_lines {
-        user_content.push_str("\n\n");
-        user_content.push_str(&line);
-    }
-    for image in context_images {
-        if !turn_images.contains(&image) {
-            turn_images.push(image);
-        }
-    }
+    let context_blocks = image_context_blocks(
+        image_context::Scope::Group(group_id),
+        utterances.iter().map(|u| (u.user_id, u.text.as_str())),
+    );
+    append_image_context(&mut user_content, context_blocks, &mut turn_images);
     if let Some(block) = group_history_block(group_id, utterances.len()) {
         user_content.push_str("\n\n");
         user_content.push_str(&block);
@@ -319,20 +337,12 @@ pub(crate) fn speak_private(
     // 她惦记这个人的心事进入感官（读取侧滤壳：这些 reason 落盘且反复回灌 prompt）
     let loops = mind::wake::sanitize_reasons(mind::wake::pending_reasons_for(user_id));
     let mut user_content = stream_user_content(message);
-    let (context_lines, context_images) = image_context_blocks(
+    let mut turn_images: Vec<String> = images.to_vec();
+    let context_blocks = image_context_blocks(
         image_context::Scope::Private(user_id),
         std::iter::once((user_id, message)),
     );
-    let mut turn_images: Vec<String> = images.to_vec();
-    for line in context_lines {
-        user_content.push_str("\n\n");
-        user_content.push_str(&line);
-    }
-    for image in context_images {
-        if !turn_images.contains(&image) {
-            turn_images.push(image);
-        }
-    }
+    append_image_context(&mut user_content, context_blocks, &mut turn_images);
     if !loops.is_empty() {
         user_content.push_str("\n\n你惦记的：\n");
         user_content.push_str(

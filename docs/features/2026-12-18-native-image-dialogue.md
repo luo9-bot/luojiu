@@ -132,3 +132,21 @@
   - 红/蓝两张 PNG + 按顺序问颜色 →「红色\n蓝色」；
   - 群聊风格文本 + 红色 PNG → 能直接描述「纯红一片，看不到报错文字」，说明模型看的是图本身。
 - 前端未改动，无需 `npm run build`。
+
+### 多人多图定位修正（同日复测）
+
+- 复测发现：同一批里两位群友各发一张图时，`observe.rs` 对每条消息都从
+  `[图片1]` 开始编号，图片又都附在整段文本之后；实测玲珑豆先发聊天截图、
+  咸鱼豆后发 Steam 报错图，问玲珑豆「我这张图」时模型可能答成咸鱼豆的
+  `steamui.dll`，说明多人聊天里图片归属存在歧义。
+- 修正：`handler.rs` 的 `renumber_group_images` 把整批普通图片占位改成全局
+  `[图片N]`（表情包描述 `[图片N: …]` 不动）；`ChatMessage::user_with_images`
+  在每张 `image_url` 前插入 `[图片N]` 文本分段；`voice` 的指代绑定行注明
+  对应 `[图片N]`，让模型明确知道哪张图是谁的、要看哪一张。
+- 真实 `defaults/voice.prompt` + `defaults/core_rules.prompt` 复测：
+  - 玲珑豆先发聊天截图、咸鱼豆发 Steam 报错，问玲珑豆「我这张图里有没有
+    Steam 报错弹窗」→「没有 那是你俩的聊天截图 报错在咸鱼豆发的里面」；
+  - 咸鱼豆问「我发的那张图什么原因」→「dll坏了，重装一遍 Steam 一般都好
+    / 虽然感觉你根本不想修」，准确看对图且是真人短句，没有 1 2 3 4 5。
+- `cargo check --all-targets --message-format=short` 0 输出；
+  `cargo test --lib` 全过（新增 `renumber_group_images` 回归测试）。

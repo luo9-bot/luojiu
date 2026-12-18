@@ -108,17 +108,22 @@ impl ChatMessage {
         }
     }
 
-    /// 当前轮用户消息：文本占位在前，图片按出现顺序作为多模态分段附后
+    /// 当前轮用户消息：文本占位在前，每张图前标明 [图片N] 再附 image_url
     pub(crate) fn user_with_images(text: impl Into<String>, images: &[String]) -> Self {
         let text = text.into();
         if images.is_empty() {
             return Self::text("user", text);
         }
-        let mut parts = Vec::with_capacity(images.len() + 1);
+        let mut parts = Vec::with_capacity(images.len() * 2 + 1);
         parts.push(ContentPart::Text { text });
-        parts.extend(images.iter().cloned().map(|url| ContentPart::ImageUrl {
-            image_url: ImageUrlPart { url },
-        }));
+        for (index, url) in images.iter().enumerate() {
+            parts.push(ContentPart::Text {
+                text: format!("[图片{}]", index + 1),
+            });
+            parts.push(ContentPart::ImageUrl {
+                image_url: ImageUrlPart { url: url.clone() },
+            });
+        }
         Self {
             role: "user".to_owned(),
             content: Some(MessageContent::Parts(parts)),
@@ -171,8 +176,10 @@ mod tests {
         let json = serde_json::to_value(&msg).unwrap();
         assert_eq!(json["content"][0]["type"], "text");
         assert_eq!(json["content"][0]["text"], "看这个[图片1]");
-        assert_eq!(json["content"][1]["type"], "image_url");
-        assert_eq!(json["content"][1]["image_url"]["url"], "data:image/png;base64,AAA");
+        assert_eq!(json["content"][1]["type"], "text");
+        assert_eq!(json["content"][1]["text"], "[图片1]");
+        assert_eq!(json["content"][2]["type"], "image_url");
+        assert_eq!(json["content"][2]["image_url"]["url"], "data:image/png;base64,AAA");
     }
 
     #[test]
