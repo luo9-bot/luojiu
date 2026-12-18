@@ -1,6 +1,0 @@
-target/
-config.yaml
-data/
-*.dll
-*.so
-*.dylib
