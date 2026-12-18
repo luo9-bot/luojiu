@@ -38,7 +38,7 @@ fn send_sticker_tool() -> Tool {
         tool_type: "function".to_string(),
         function: crate::ai::FunctionDef {
             name: "send_sticker".to_string(),
-            description: "发表情包。当语言不够到位、想用图回应、或氛围需要时使用。系统会自动挑。调用后你可以继续说话，也可以不说话。"
+            description: "发表情包回应（系统自动挑一个）。别人发表情包或图片、气氛合适时可以直接调用它接梗，发完可以补一句也可以直接结束。"
                 .to_string(),
             parameters: serde_json::json!({"type": "object", "properties": {}}),
         },

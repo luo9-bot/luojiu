@@ -357,6 +357,33 @@ fn calibrated_gate_does_not_starve_a_live_conversation() {
 }
 
 #[test]
+fn continuous_images_pass_then_rest_after_reply() {
+    let mut s = SocialState::default();
+    let c = ctx();
+    observe_event(&mut s, &c, 100, "[图片]", 1_000);
+    let input = |spoke_within: bool, secs_since: Option<u64>| SpeakScoreInput {
+        utterances: &[(100, "[图片1]")],
+        battery_ratio: 1.0,
+        intimacy: 0.0,
+        addressing: 0.0,
+        spoke_within: Box::new(move |_| spoke_within),
+        secs_since_spoke: Box::new(move || secs_since),
+    };
+    let first = score_of(&s, 1_000, &input(false, None), "洛玖", 999);
+    assert!(first >= DEFAULT_SPEAK_GATE, "图片应能进入模型决策：{first}");
+    let just_replied = score_of(&s, 1_000, &input(true, Some(0)), "洛玖", 999);
+    assert!(
+        just_replied < DEFAULT_SPEAK_GATE,
+        "刚说完不该对连续图片继续插话：{just_replied}"
+    );
+    let later = score_of(&s, 1_100, &input(true, Some(100)), "洛玖", 999);
+    assert!(
+        later >= DEFAULT_SPEAK_GATE,
+        "冷却后应重新看群，不会永远沉默：{later}"
+    );
+}
+
+#[test]
 fn gate_still_filters_pure_noise() {
     // 另一个极端：没有任何线程、没有相关度、没有注意力，
     // 只有她自己的疲劳与刚说过话——这一批不值得叫醒她。
