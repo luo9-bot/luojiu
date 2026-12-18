@@ -262,7 +262,7 @@ fn record_group_history(group_id: u64, utterances: &[GroupUtterance], max_histor
 /// 把一条群发言里的普通图片占位 `[图片N]` 改成整批全局编号。
 ///
 /// 多个人各自发图时，各自从 `[图片1]` 开始会让模型分不清谁是谁的图；
-/// 表情包描述 `[图片N: desc]` 不参与编号，原样保留。
+/// 表情包描述 `[表情包: desc]` 不参与图片编号，原样保留。
 fn renumber_group_images(text: &str, next_index: &mut usize) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -769,8 +769,8 @@ mod tests {
         let mut next = 0;
         let first = renumber_group_images("[图片1] [图片2] 看这个", &mut next);
         assert_eq!(first, "[图片1] [图片2] 看这个");
-        let second = renumber_group_images("[图片1]\n[图片1: [照片] 描述]", &mut next);
-        assert_eq!(second, "[图片3]\n[图片1: [照片] 描述]");
+        let second = renumber_group_images("[图片1]\n[表情包: [照片] 描述]", &mut next);
+        assert_eq!(second, "[图片3]\n[表情包: [照片] 描述]");
         assert_eq!(next, 3);
     }
 }

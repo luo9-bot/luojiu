@@ -49,20 +49,24 @@ fn perceive_images(user_id: u64, message: &str) -> PerceivedImages {
 
     if sticker {
         let mut labels = Vec::new();
-        for (url_idx, _) in urls.iter().enumerate() {
-            if let Some(description) = crate::sticker::describe_sticker_cq(message) {
-                debug!("vision: got sticker description via hash cache");
-                if crate::anti_injection::check_memory_entry(&description).passed {
-                    labels.push(format!("[图片{}: {}]", url_idx + 1, description));
-                } else {
+        for _ in &urls {
+            match crate::sticker::describe_sticker_cq(message) {
+                Some(description)
+                    if crate::anti_injection::check_memory_entry(&description).passed =>
+                {
+                    debug!("vision: got sticker description via hash cache");
+                    labels.push(format!("[表情包: {}]", description));
+                }
+                Some(description) => {
                     crate::mind::security::log_event(
                         0,
                         "vision_perception",
                         "rejected",
                         &description,
                     );
-                    labels.push(format!("[图片{}]", url_idx + 1));
+                    labels.push("[表情包]".to_string());
                 }
+                None => labels.push("[表情包]".to_string()),
             }
         }
         return PerceivedImages {
@@ -89,7 +93,8 @@ fn perceive_images(user_id: u64, message: &str) -> PerceivedImages {
 /// 把图片占位和文字组装成给她的感知内容
 ///
 /// 普通图片这里只留 `[图片N]` 占位，真正的图在请求里作为多模态分段直传；
-/// 表情包描述来自不可信图片，拼进感知前先过滤壳，命中即替换成中性 `[图片N]`。
+/// 表情包是另一种消息类型，写成 `[表情包: 描述]`，描述来自不可信图片，
+/// 拼进感知前先过滤壳，命中即替换成中性 `[表情包]`。
 fn compose_perception(labels: &[String], text: &str) -> String {
     if labels.is_empty() {
         if text.is_empty() {

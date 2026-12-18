@@ -184,12 +184,17 @@ pub(crate) fn context_block(
     })
 }
 
-/// 去掉 `[图片1: …]` / `[图片]` 这类占位，保留发送者真正的文字。
+/// 去掉 `[图片1: …]` / `[表情包: …]` / `[图片]` 这类占位，保留发送者真正的文字。
 /// 描述里会嵌套 `[照片]` / `[表情包]` 前缀，所以按方括号深度配对。
 fn strip_image_markers(message: &str) -> String {
     let mut out = String::with_capacity(message.len());
     let mut rest = message;
-    while let Some(start) = rest.find("[图片") {
+    while let Some(start) = match (rest.find("[图片"), rest.find("[表情包")) {
+        (Some(image), Some(sticker)) => Some(image.min(sticker)),
+        (Some(image), None) => Some(image),
+        (None, Some(sticker)) => Some(sticker),
+        (None, None) => None,
+    } {
         out.push_str(&rest[..start]);
         let mut depth = 0usize;
         let mut end = None;
@@ -298,6 +303,8 @@ mod tests {
         assert!(mentions_image(&spoken));
         let only_description = "[图片1: [照片] 图上有一只猫，图片里很亮]";
         assert!(!mentions_image(&strip_image_markers(only_description)));
+        let sticker = "[表情包: [表情包] 图上有一只猫，图片里很亮]";
+        assert!(!mentions_image(&strip_image_markers(sticker)));
     }
 
     #[test]

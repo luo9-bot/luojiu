@@ -138,7 +138,7 @@ fn brief_keeps_the_number_instead_of_calling_a_stranger() {
 fn non_image_shapes_do_not_count_but_images_remain_content() {
     assert_eq!(without_placeholders("[语音][图片]哈"), "[图片]哈");
     assert_eq!(without_placeholders("[图片1][语音]"), "[图片1]");
-    assert_eq!(without_placeholders("[图片1: 描述]"), "[图片1: 描述]");
+    assert_eq!(without_placeholders("[表情包: 描述]"), "");
     assert_eq!(without_placeholders("我买了[书]"), "我买了[书]");
 }
 
