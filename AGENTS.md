@@ -10,3 +10,18 @@
 - 修改 `defaults/*.prompt` 必须把旧文本归档到 `defaults/legacy/` 并写入 `src/prompt/manager.rs` 的历史版本。
 - 1ms 主循环里禁止阻塞调用。
 - 注释、日志、错误信息与 commit message 使用中文。
+
+## 先读哪里
+
+| 要做的事 | 看这里 |
+| --- | --- |
+| 项目硬性规则、构建方式、已知陷阱 | `CLAUDE.md` |
+| 系统总览、架构与数据流 | `guides/architecture.md` |
+| 群聊/私聊、图片、表情包、门控、回复节律 | `guides/conversation-images.md` |
+| 配置项、WebUI、管理后台接口 | `guides/config-and-frontend.md` |
+| AI 调用、工具循环、提示词与历史版本、视觉 | `guides/ai-and-prompts.md` |
+| 构建、测试、真实 API 验收、排障 | `guides/build-test-debug.md` |
+| 防注入、图片内容安全、权限与敏感信息 | `guides/security.md` |
+| 用户部署说明 | `README.md` |
+
+按当前任务自行选择需要阅读的文档；不要一次把所有文档都读进来。`docs/` 只留在本机，不提交、不推送。

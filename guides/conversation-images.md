@@ -1,0 +1,31 @@
+# 群聊、图片与表情包
+
+## 适用场景
+改群聊/私聊回复决策、图片理解、表情包、多轮历史、门控或回复节律时先读这篇。
+
+## 相关文件
+- `src/conversation/perception.rs`：CQ 消息段转写；普通图片占位 `[图片]`。
+- `src/conversation/observe.rs`：感知成品；普通图片保留图片源，表情包走缓存描述；图片描述后台异步沉淀记忆。
+- `src/conversation/image_context.rs`：最近图片台账（内存、30 分钟、每会话 8 条）；指代时重新附上原图。
+- `src/conversation/turn.rs`：批次焦点（谁在说话、谁在叫她）。
+- `src/conversation/handler.rs`：配额、焦点、沉默冷却、说话管线与回复落地；`renumber_group_images` 做群聊图片全局编号。
+- `src/voice/mod.rs`：组装当前轮文本、图片源、最近经历，调用工具循环。
+- `src/ai/types.rs` / `tool_loop.rs`：多模态消息结构与当前轮图片分段。
+- `src/vision/mod.rs`：QQ 图片下载、格式验证、data URL、表情包视觉接口。
+- `src/sticker/`：表情包注册、缓存描述、选图、发送。
+
+## 关键约定
+- 图片和文本走同一条处理链：感知 → 话题/焦点 → `speak_score` → 模型阅读 → 决定说或沉默。
+- 普通图片占位是 `[图片N]`，并附实际图片内容；表情包是 `[表情包: 描述]`，不冒充图片。
+- 群聊同批多人发图按整批全局编号，每张 image_url 前也会插 `[图片N]` 标签。
+- 图片本身也是内容，不能因为是纯图片就绕过模型或当噪声。
+
+## 回复节律
+- 初始图片批次可以过 `speak_gate`；她刚说完后，社交风险与连续发言惩罚会压低分数，避免对刷图一直回复。
+- 沉默后 `silence_cooldown_secs`（默认 90 秒）内不重复权衡；点名/@/跟进可穿透。
+- 默认配额按 5 分钟分段限制回复总量，防止无限刷屏。
+- 别人发表情包/图片、气氛合适时，模型可偶尔调用 `send_sticker` 跟进；不必每轮都发。
+
+## 验证
+- `cargo test --lib conversation::`、`cargo test --lib mind::social`、`cargo test --lib vision`、`cargo test --lib sticker`。
+- 真实 API 验证时用裁剪好的图片和实际 `defaults/voice.prompt`、`core_rules.prompt`，不要只用简化 system prompt。

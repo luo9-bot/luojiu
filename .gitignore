@@ -34,6 +34,7 @@ test_*.rs
 luo9*.txt
 *.md
 !AGENTS.md
+!guides/*.md
 
 *.diff
 .npm-cache/
