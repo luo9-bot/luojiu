@@ -41,3 +41,6 @@ luo9*.txt
 docs/
 
 package-lock.json
+
+.mimocode-project-id
+.dsh-ops/
