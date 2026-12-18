@@ -1,4 +1,4 @@
-//! 她对自己说话形状的观察：问句收尾与附和开场
+//! 她对自己说话形状的观察：问句收尾、附和开场与客服腔
 //!
 //! "别总反问""要有自己的看法"这两句话早就写在 `defaults/core_rules.prompt` 里了。
 //! 她读得到，但她不知道**这一小段对话里**自己已经连问了三句、连着附和了三句——
@@ -62,6 +62,52 @@ const QUESTION_TAILS: [&str; 14] = [
     "怎么办",
 ];
 
+/// 客服 / 说明书腔的强信号：群里的人很少这样说话
+const ASSISTANT_MARKERS: [&str; 23] = [
+    "建议你",
+    "你可以试试",
+    "可以试试",
+    "不妨",
+    "首先",
+    "其次",
+    "总之",
+    "综上",
+    "步骤如下",
+    "第一步",
+    "第二步",
+    "希望对你",
+    "希望能帮",
+    "有什么问题",
+    "随时问我",
+    "作为AI",
+    "作为 AI",
+    "一般来说",
+    "大概率",
+    "通常来说",
+    "具体来说",
+    "需要注意的是",
+    "一般是",
+];
+
+/// 像在写说明或客服回复：有强信号，或者用了编号/项目符号排版
+fn looks_like_assistant_tone(reply: &str) -> bool {
+    if ASSISTANT_MARKERS
+        .iter()
+        .any(|marker| reply.contains(*marker))
+    {
+        return true;
+    }
+    reply.lines().any(|line| {
+        let line = line.trim_start();
+        if line.starts_with("- ") || line.starts_with("• ") {
+            return true;
+        }
+        let mut chars = line.chars();
+        matches!(chars.next(), Some(ch) if ch.is_ascii_digit())
+            && matches!(chars.next(), Some('.' | '、' | ')'))
+    })
+}
+
 // ── 模型 ───────────────────────────────────────────────────────
 
 /// 观察的会话范围。群聊按群号、私聊按人，两个命名空间不混。
@@ -88,6 +134,8 @@ pub(crate) struct Shape {
     pub question_tail: bool,
     /// 以附和开场（"确实""也是"）
     pub echo_open: bool,
+    /// 像在写说明/客服回复（列步骤、给建议）
+    pub assistant_tone: bool,
 }
 
 /// 一个会话的连击计数
@@ -97,6 +145,8 @@ pub(crate) struct Habit {
     pub question_streak: u32,
     #[serde(default)]
     pub echo_streak: u32,
+    #[serde(default)]
+    pub assistant_streak: u32,
     /// 最后一次观察时刻（unix 秒），用于过期判定
     #[serde(default)]
     pub updated_at: u64,
@@ -156,12 +206,17 @@ pub(crate) fn shape(reply: &str) -> Shape {
             && ECHO_OPENERS
                 .iter()
                 .any(|opener| opening.starts_with(opener)),
+        assistant_tone: looks_like_assistant_tone(&segments.join("\n")),
     }
 }
 
 /// 按这一句的形状推进连击；返回计数是否真的动了（没动就不必落盘）
 fn apply(habit: &mut Habit, shape: Shape, now: u64) -> bool {
-    let before = (habit.question_streak, habit.echo_streak);
+    let before = (
+        habit.question_streak,
+        habit.echo_streak,
+        habit.assistant_streak,
+    );
     habit.question_streak = if shape.question_tail {
         habit.question_streak.saturating_add(1)
     } else {
@@ -172,8 +227,17 @@ fn apply(habit: &mut Habit, shape: Shape, now: u64) -> bool {
     } else {
         0
     };
+    habit.assistant_streak = if shape.assistant_tone {
+        habit.assistant_streak.saturating_add(1)
+    } else {
+        0
+    };
     habit.updated_at = now;
-    (habit.question_streak, habit.echo_streak) != before
+    (
+        habit.question_streak,
+        habit.echo_streak,
+        habit.assistant_streak,
+    ) != before
 }
 
 /// 把连击渲染成她自己的体验句；没到阈值、或已经过期就什么都不说
@@ -193,6 +257,12 @@ fn render(habit: &Habit, now: u64) -> Option<String> {
         lines.push(format!(
             "你连着 {} 句都是以附和开场（「确实」「也是」这一类）——接话之前先给出你自己的判断。",
             habit.echo_streak
+        ));
+    }
+    if habit.assistant_streak >= STREAK_THRESHOLD {
+        lines.push(format!(
+            "你连着 {} 句都像在给客户写说明（先下结论、再列办法）——这一回先说你自己怎么看，或者一句吐槽，别端着。",
+            habit.assistant_streak
         ));
     }
     if lines.is_empty() {
@@ -312,5 +382,35 @@ mod tests {
     #[test]
     fn scope_keys_stay_in_separate_namespaces() {
         assert_ne!(Scope::Group(123).key(), Scope::Private(123).key());
+    }
+
+    #[test]
+    fn assistant_tone_is_seen_and_normal_chat_is_not() {
+        assert!(shape("建议你先重装试试").assistant_tone);
+        assert!(shape("1. 重启 Steam\n2. 删掉 dll").assistant_tone);
+        assert!(shape("steamui.dll 加载失败，一般是更新没走完").assistant_tone);
+        assert!(!shape("哪只眼睛看见的").assistant_tone);
+        assert!(!shape("面条，荷包蛋煎糊了一个").assistant_tone);
+        assert!(!shape("确实不错|^|那你呢？").assistant_tone);
+    }
+
+    #[test]
+    fn render_calls_out_two_assistant_style_replies() {
+        let mut habit = Habit::default();
+        apply(&mut habit, shape("建议你先重装一下"), 100);
+        assert!(render(&habit, 101).is_none());
+        apply(&mut habit, shape("首先删掉那个 dll，然后重启"), 102);
+        let block = render(&habit, 103).expect("两句客服腔应当被看见");
+        assert!(block.contains("连着 2 句"));
+        assert!(block.contains("客户写说明"));
+        apply(&mut habit, shape("重装呗"), 104);
+        assert_eq!(habit.assistant_streak, 0);
+    }
+
+    #[test]
+    fn old_state_without_assistant_streak_still_loads() {
+        let old = r#"{"question_streak":1,"echo_streak":0,"updated_at":5}"#;
+        let habit: Habit = serde_json::from_str(old).expect("旧状态应当能读");
+        assert_eq!(habit.assistant_streak, 0);
     }
 }

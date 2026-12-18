@@ -434,7 +434,8 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
             "voice",
             "../../defaults/voice.prompt",
             PREV_VOICE_BEFORE_SPEAK_GATE,
-            PREV_VOICE_BEFORE_BATCH_DECISION
+            PREV_VOICE_BEFORE_BATCH_DECISION,
+            PREV_VOICE_BEFORE_HAND_FEEL
         ),
         tpl!(
             "task_progress",
@@ -472,6 +473,10 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
 /// prompt 内容不会等于这段文本，因此不会被覆盖。
 const PREV_VOICE_BEFORE_SPEAK_GATE: &str =
     include_str!("../../defaults/legacy/voice.pre-speak-gate.prompt");
+
+/// 上一版内置 `voice.prompt`（接话手感加固之前）
+const PREV_VOICE_BEFORE_HAND_FEEL: &str =
+    include_str!("../../defaults/legacy/voice.pre-hand-feel.prompt");
 
 /// 上一版内置 `task_progress.prompt`（自我强化环修复之前）
 const PREV_TASK_PROGRESS_BEFORE_SELF_LOOP_FIX: &str =
@@ -525,6 +530,19 @@ mod tests {
             DefaultDecision::Upgrade,
             "任意历史版本都应被识别为可升级"
         );
+    }
+
+    #[test]
+    fn voice_history_keeps_the_pre_hand_feel_draft() {
+        let (_, current, history) = defaults()
+            .into_iter()
+            .find(|(name, _, _)| *name == "voice")
+            .expect("voice 模板应当存在");
+        assert!(
+            history.contains(&PREV_VOICE_BEFORE_HAND_FEEL),
+            "接话手感之前的 voice.prompt 必须留在历史表里"
+        );
+        assert_ne!(PREV_VOICE_BEFORE_HAND_FEEL, current);
     }
 
     #[test]

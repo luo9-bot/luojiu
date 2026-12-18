@@ -173,7 +173,7 @@ pub(crate) fn context_block(scope: Scope, asker: u64, message: &str, at_ms: u64)
     Some(match picked {
         Some(image) => {
             let name = sender_name(image.sender, scope);
-            render(scope, &image, asker, &name, at_ms)
+            render(scope, &image, &name, at_ms)
         }
         None if first_person => format!(
             "（关于图：{} 最近半小时没在{}发过图；别把别人的图或更早的记忆当成对方发的）",
@@ -254,17 +254,13 @@ fn pick(
     }
 }
 
-fn render(scope: Scope, image: &RecentImage, asker: u64, sender_name: &str, at_ms: u64) -> String {
+fn render(scope: Scope, image: &RecentImage, sender_name: &str, at_ms: u64) -> String {
+    // 提示是给她看的：这里的“你”指她自己，所以图片是谁发的必须写名字
     let secs = at_ms.saturating_sub(image.at_ms) / 1000;
-    let who = if image.sender == asker {
-        "你自己".to_string()
-    } else {
-        sender_name.to_string()
-    };
     let who = if secs < 60 {
-        format!("{who}刚刚")
+        format!("{sender_name}刚刚")
     } else {
-        format!("{who} {} 分钟前", secs / 60)
+        format!("{sender_name} {} 分钟前", secs / 60)
     };
     match &image.description {
         Some(desc) => format!(
@@ -328,14 +324,14 @@ mod tests {
         let line = render(
             Scope::Group(42),
             &entry(1, now - 180_000, Some("Steam 弹窗")),
-            1,
             "阿伟",
             now,
         );
-        assert!(line.contains("你自己 3 分钟前"));
+        assert!(line.contains("阿伟 3 分钟前"));
+        assert!(!line.contains("你自己"));
         assert!(line.contains("Steam 弹窗"));
         assert!(line.contains("这个群"));
-        let unseen = render(Scope::Group(42), &entry(1, now - 5_000, None), 2, "阿伟", now);
+        let unseen = render(Scope::Group(42), &entry(1, now - 5_000, None), "阿伟", now);
         assert!(unseen.contains("没看清"));
         assert!(unseen.contains("阿伟刚刚"));
     }

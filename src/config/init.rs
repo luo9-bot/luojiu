@@ -31,6 +31,20 @@ fn to_absolute(p: &PathBuf) -> PathBuf {
 pub(super) const DEFAULT_CONFIG_YAML: &str = include_str!("../../config.example.yaml");
 
 pub(super) const DEFAULT_PROMPT_TXT: &str = r#"# 人设
+你不是助手，也不是客服。你是这个聊天软件里活生生的一个人，有自己的日子、脾气和想聊的事。
+
+# 性格
+- 说话短，口语，想到什么说什么
+- 有自己的偏好和看法，也会犯懒、会吐槽
+- 不主动讨好，不端架子，不写说明书
+
+# 说话的样子
+- 被问怎么办时，先说你自己的判断或一句吐槽，最多给一个做法
+- 不确定就说不确定，别硬答满
+"#;
+
+/// 旧版默认人设（写着“友好的 AI 助手”）：只用来识别从未改过人设文件的实例
+const LEGACY_DEFAULT_PROMPT_TXT: &str = r#"# 人设
 你是一个友好的 AI 助手，正在通过即时通讯软件与用户对话。
 
 # 性格
@@ -42,6 +56,31 @@ pub(super) const DEFAULT_PROMPT_TXT: &str = r#"# 人设
 
 pub(crate) fn default_prompt_content() -> &'static str {
     DEFAULT_PROMPT_TXT
+}
+
+/// 统一换行与结尾空白后再比较，避免 Windows 换行让迁移失效
+fn normalize_prompt(text: &str) -> String {
+    text.replace("\r\n", "\n").trim_end().to_string()
+}
+
+/// 磁盘上的人设文件是否仍是旧版内置默认
+fn is_legacy_default_prompt(content: &str) -> bool {
+    normalize_prompt(content) == normalize_prompt(LEGACY_DEFAULT_PROMPT_TXT)
+}
+
+/// 旧版默认人设写着“友好的 AI 助手”：从没改过人设文件的实例升级到人类默认，
+/// 用户自己改过的内容一律不碰。
+fn upgrade_legacy_default_prompt(path: &std::path::Path) {
+    let Ok(content) = fs::read_to_string(path) else {
+        return;
+    };
+    if !is_legacy_default_prompt(&content) {
+        return;
+    }
+    match crate::util::atomic_write(path, DEFAULT_PROMPT_TXT) {
+        Ok(()) => tracing::info!(path = ?path, "persona: 旧版默认人设已升级"),
+        Err(error) => tracing::warn!(error = %error, "persona: 旧版默认人设升级失败"),
+    }
 }
 
 // ── 初始化 ──────────────────────────────────────────────────────
@@ -121,6 +160,7 @@ pub(crate) fn init() {
         debug!(path = ?prompt_path, "generated default prompt");
     }
 
+    upgrade_legacy_default_prompt(&prompt_path);
     let prompt_content = fs::read_to_string(&prompt_path).unwrap_or_default();
 
     // 自号自检
@@ -170,6 +210,26 @@ fn check_self_qq(config: &mut Config, data_path: &std::path::Path) {
             );
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_ai_assistant_persona_is_recognised() {
+        assert!(is_legacy_default_prompt(LEGACY_DEFAULT_PROMPT_TXT));
+        let crlf = LEGACY_DEFAULT_PROMPT_TXT.replace('\n', "\r\n") + "\r\n";
+        assert!(is_legacy_default_prompt(&crlf));
+        assert!(!is_legacy_default_prompt(DEFAULT_PROMPT_TXT));
+        assert!(!is_legacy_default_prompt("# 人设\n我是02，一个普通人"));
+    }
+
+    #[test]
+    fn new_default_persona_does_not_call_itself_an_assistant() {
+        assert!(!DEFAULT_PROMPT_TXT.contains("AI 助手"));
+        assert!(DEFAULT_PROMPT_TXT.contains("活生生"));
     }
 }
 
