@@ -15,6 +15,7 @@ use tracing::{debug, info, warn};
 
 use crate::ai::{ALL_TOOL_NAMES, SilenceCause, Tool, ToolOutcome, Utterance, run_tool_loop};
 use crate::config;
+use crate::conversation::image_context;
 use crate::mind;
 
 /// 报告一次沉默
@@ -56,6 +57,25 @@ pub(crate) enum VoiceAction {
     Reply(String),
     /// 这一轮她选择沉默
     Silent,
+}
+
+/// 有人提到“那张图”时，把话接到最近看过的图上
+///
+/// 放在“刚刚发生”后面：这是这一轮最新的事实，不是旧经历。
+fn image_context_lines<'a>(
+    scope: image_context::Scope,
+    speakers: impl Iterator<Item = (u64, &'a str)>,
+) -> Vec<String> {
+    let now = crate::util::now_millis();
+    let mut lines: Vec<String> = Vec::new();
+    for (user_id, text) in speakers {
+        if let Some(line) = image_context::context_block(scope, user_id, text, now) {
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+    }
+    lines
 }
 
 /// 群聊里一条待处理的发言
@@ -160,6 +180,13 @@ pub(crate) fn speak_group(
     }
     let new_perceptions = new_lines.join("\n");
     let mut user_content = stream_user_content(&new_perceptions);
+    for line in image_context_lines(
+        image_context::Scope::Group(group_id),
+        utterances.iter().map(|u| (u.user_id, u.text.as_str())),
+    ) {
+        user_content.push_str("\n\n");
+        user_content.push_str(&line);
+    }
     if let Some(block) = group_history_block(group_id, utterances.len()) {
         user_content.push_str("\n\n");
         user_content.push_str(&block);
@@ -272,6 +299,13 @@ pub(crate) fn speak_private(
     // 她惦记这个人的心事进入感官（读取侧滤壳：这些 reason 落盘且反复回灌 prompt）
     let loops = mind::wake::sanitize_reasons(mind::wake::pending_reasons_for(user_id));
     let mut user_content = stream_user_content(message);
+    for line in image_context_lines(
+        image_context::Scope::Private(user_id),
+        std::iter::once((user_id, message)),
+    ) {
+        user_content.push_str("\n\n");
+        user_content.push_str(&line);
+    }
     if !loops.is_empty() {
         user_content.push_str("\n\n你惦记的：\n");
         user_content.push_str(

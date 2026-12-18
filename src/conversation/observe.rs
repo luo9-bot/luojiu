@@ -10,6 +10,7 @@ use std::sync::{Mutex, OnceLock};
 use tracing::debug;
 
 use crate::config;
+use crate::conversation::image_context::{self, Scope};
 
 // ── 视觉感知 ────────────────────────────────────────────────────
 
@@ -160,8 +161,16 @@ pub(crate) fn perceive_batch_message(group_id: u64, user_id: u64, message: &str,
         // 用精确时间戳把工作记忆中的 [图片] 替换为实际描述
         crate::working_memory::update_image_content(group_id, user_id, &descriptions, entry_ids);
     }
-    // 表情包是语气不是信息：只有普通图片才沉淀记忆
+    // 表情包是语气不是信息：只有普通图片才进台账、才沉淀记忆
     if !crate::sticker::is_sticker_cq(message) {
+        // 识别失败的图也记（description 为空）：有人发过图本身就是上下文
+        image_context::remember(
+            Scope::Group(group_id),
+            user_id,
+            crate::vision::extract_image_urls(message).len(),
+            &descriptions,
+            crate::util::now_millis(),
+        );
         remember_images(user_id, group_id, &descriptions);
     }
     // 归一富文本：@ 还原成人名，转义解码，markup 剥掉
@@ -180,8 +189,16 @@ pub(crate) fn perceive_private_message(user_id: u64, message: &str) -> String {
     let normalized =
         crate::conversation::perception::normalize(&text_only, &|qq| resolve_name(qq, 0));
     let ai_message = compose_perception(&descriptions, &normalized);
-    // 表情包是语气不是信息：只有普通图片才沉淀记忆
+    // 表情包是语气不是信息：只有普通图片才进台账、才沉淀记忆
     if !crate::sticker::is_sticker_cq(message) {
+        // 识别失败的图也记（description 为空）：有人发过图本身就是上下文
+        image_context::remember(
+            Scope::Private(user_id),
+            user_id,
+            crate::vision::extract_image_urls(message).len(),
+            &descriptions,
+            crate::util::now_millis(),
+        );
         remember_images(user_id, 0, &descriptions);
     }
     ai_message

@@ -5,6 +5,7 @@ pub(crate) mod batch;
 pub(crate) mod drift;
 pub(crate) mod handler;
 pub(crate) mod history;
+pub(crate) mod image_context;
 pub(crate) mod interruption;
 pub(crate) mod observe;
 pub(crate) mod perception;
