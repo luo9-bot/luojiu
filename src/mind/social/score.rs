@@ -132,7 +132,11 @@ pub(super) fn speak_score_breakdown(
             input
                 .utterances
                 .iter()
-                .map(|(_, text)| topic_overlap(&corpus, text))
+                .map(|(_, text)| {
+                    let text =
+                        crate::conversation::perception::without_placeholders(text);
+                    topic_overlap(&corpus, &text)
+                })
                 .max()
                 .unwrap_or(0) as f32
                 / RELEVANCE_SATURATION

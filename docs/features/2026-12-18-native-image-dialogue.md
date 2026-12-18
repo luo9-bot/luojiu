@@ -150,3 +150,17 @@
     / 虽然感觉你根本不想修」，准确看对图且是真人短句，没有 1 2 3 4 5。
 - `cargo check --all-targets --message-format=short` 0 输出；
   `cargo test --lib` 全过（新增 `renumber_group_images` 回归测试）。
+
+### 纯图片消息按噪声处理（同日复测修正）
+
+- 复测发现：`turn.rs` 的 `UtteranceDigest` 只用 `strip_cq_codes` 清 CQ 码，
+  感知层生成的 `[图片1]` 仍被 `has_text()` 当成正文；批量里只发图的人会抢
+  `focus.primary`，`speak_score` 的话题重合与 `handler` 的联想提取也会拿
+  `[图片1]` 当线索，纯图片因此可能被当成“在说话”的人。
+- 修正：焦点摘要、`speak_score` 话题相关度、联想/注意力文本统一过
+  `perception::without_placeholders`；图片占位只保留“有人发过图/在场”的注意力，
+  不算在说话、不进话题线程、不抬话题分。`social::observe` 原本已按纯噪声处理。
+- 行为：连续纯图片批次通常被门控拦下、不调用模型；被点名/名认或有文字话题时照常，
+  模型看到图后仍可自行决定接话或沉默——和普通文本消息同一套门控。
+- 验收：`cargo check --all-targets --message-format=short` 0 输出；
+  `cargo test --lib` 438 passed（新增纯图片占位不抢发言人的归属测试）。
