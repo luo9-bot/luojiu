@@ -198,7 +198,7 @@ fn completion_text(req: &ChatRequest, prompt_name: &str) -> Result<String, Strin
         .choices
         .into_iter()
         .next()
-        .and_then(|choice| choice.message.content)
+        .and_then(|choice| choice.message.content.map(|content| content.plain_text()))
         .unwrap_or_default();
 
     // 剥离思维链标签：她真正的输出在 </think> 之后
@@ -233,17 +233,10 @@ pub(crate) fn chat(
         full_system.push_str("\n\n# 输出格式\n完全不要用括号描述动作或描述表情（如（笑了笑）（叹气）），只输出纯对话内容。");
     }
 
-    let mut messages = vec![ChatMessage {
-        role: "system".to_string(),
-        content: Some(full_system),
-        tool_calls: None,
-    }];
-
-    messages.push(ChatMessage {
-        role: "user".to_string(),
-        content: Some(user_message.to_string()),
-        tool_calls: None,
-    });
+    let messages = vec![
+        ChatMessage::text("system", full_system),
+        ChatMessage::text("user", user_message),
+    ];
 
     let req = ChatRequest {
         model: cfg.model.clone(),
@@ -269,16 +262,8 @@ pub(crate) fn analyze(system_prompt: &str, user_content: &str) -> Result<String,
     let cfg = config::get();
 
     let messages = vec![
-        ChatMessage {
-            role: "system".to_string(),
-            content: Some(system_prompt.to_string()),
-            tool_calls: None,
-        },
-        ChatMessage {
-            role: "user".to_string(),
-            content: Some(user_content.to_string()),
-            tool_calls: None,
-        },
+        ChatMessage::text("system", system_prompt),
+        ChatMessage::text("user", user_content),
     ];
 
     let req = ChatRequest {
@@ -321,16 +306,8 @@ pub(crate) fn analyze_with_tools(
     // 最多重试 2 次：模型偶尔忽略 tool_calls 返回纯文本
     for attempt in 0..2u8 {
         let messages = vec![
-            ChatMessage {
-                role: "system".to_string(),
-                content: Some(system_prompt.to_string()),
-                tool_calls: None,
-            },
-            ChatMessage {
-                role: "user".to_string(),
-                content: Some(user_content.to_string()),
-                tool_calls: None,
-            },
+            ChatMessage::text("system", system_prompt),
+            ChatMessage::text("user", user_content),
         ];
         let req = ChatRequest {
             model: cfg.model.clone(),
@@ -378,7 +355,7 @@ pub(crate) fn analyze_with_tools(
             .message
             .content
             .as_ref()
-            .is_some_and(|c| !c.is_empty());
+            .is_some_and(|c| !c.plain_text().is_empty());
         debug!(
             has_tool_calls,
             has_content, "analyze_with_tools: response analysis"
@@ -406,7 +383,11 @@ pub(crate) fn analyze_with_tools(
         }
 
         // Fallback: 从文本内容中提取 JSON (兼容旧行为)
-        let mut reply = choice.message.content.unwrap_or_default();
+        let mut reply = choice
+            .message
+            .content
+            .map(|content| content.plain_text())
+            .unwrap_or_default();
         debug!(
             reply_len = reply.len(),
             "analyze_with_tools: falling back to text extraction"

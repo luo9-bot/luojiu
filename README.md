@@ -291,7 +291,7 @@ NapCat 的 `luo9_request` 主题接进同一条感官：有人加她、有人邀
 | `reply_effect/` | 回复效果追踪 + ASI 评分 + LLM Judge |
 | `learner/` | 表达学习（情境→表达模式、黑话挖掘） |
 | `sticker/` | 表情包系统（VLM 网格选择、自动收集、内容过滤） |
-| `vision/` | DeepSeek 原生识图及兼容视觉 API |
+| `vision/` | DeepSeek 原生识图、兼容视觉 API 与对话主模型图片源内联 |
 | `activity/` | 活动状态（训练/吃饭/睡觉等） |
 | `personal_tasks/` | 个人任务：提取社交承诺、到期复核，并把与在场者相关的承诺回灌进对话提示词 |
 | `conversation_end/` | 对话结束检测 |
@@ -461,11 +461,17 @@ admin:
 
 ## 视觉功能与本地联调
 
-`vision.use_main_api: true` 使用顶层的 `base_url` 和 `api_key`，图片识别、表情包描述及
-表情包选择均可调用 DeepSeek 原生视觉模型，无需额外配置第三方识图服务。
-按 2026-10-27 的[官方视觉文档](https://api-docs.deepseek.com/zh-cn/guides/vision)，
-默认视觉模型为 `deepseek-flash`。若要使用主模型名称，可将 `vision.model` 设为空，
-但主模型必须支持图片输入。
+普通图片到达私聊或群聊时不再先让视觉模型转述成文字：提示里只留 `[图片N]` 占位，
+图片源整理成多模态内容分段，随当前轮 user 消息直传顶层 `base_url` / `api_key` / `model`
+指向的对话模型；模型直接看图理解。因此对话模型必须支持图片输入（当前 DeepSeek
+默认 `deepseek-chat` 会解析到支持图片的模型）。`vision.enabled()`（`use_main_api: true`
+或独立 `api_key` 非空）及按用户的识图禁用仍作为门控。
+
+`vision` 配置继续服务表情包描述、表情包选择和后台图片记忆沉淀：`use_main_api: true`
+使用顶层地址与密钥调用 DeepSeek 原生视觉模型；按 2026-10-27 的
+[官方视觉文档](https://api-docs.deepseek.com/zh-cn/guides/vision)，默认视觉模型为
+`deepseek-flash`，`vision.model` 留空则沿用主模型名。长期图片记忆与工作记忆的文字
+描述改为后台线程异步补写，不阻塞本轮对话。
 
 `api_format: auto` 对 DeepSeek 使用 `/chat/completions`，其他地址沿用 `/responses`。
 可显式选择 `chat_completions` 或 `responses`；旧 Doubao 配置仍可使用。
@@ -475,7 +481,7 @@ admin:
 的 `file-api-...` ID。QQ 图片链接在使用 DeepSeek 时由插件先限量下载，按实际格式
 生成 data URL；图片上限默认 10 MiB，内联单图最多 32 MiB。只有 NapCat 远端路径时，
 需在 NapCat 启用 `enableLocalFile2Url` 以返回 Base64，或提供插件可访问的 URL。
-图片描述继续经过现有防注入检查，并沿用现有记忆和表情包缓存流程。
+表情包描述继续经过现有防注入检查，并沿用现有记忆和表情包缓存流程。
 
 ## 扩展中心
 

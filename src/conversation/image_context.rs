@@ -1,13 +1,13 @@
-//! 最近看过的图：把“我发的那张图”接到眼前这一张
+//! 最近看过的图：把“我发的那张图”直接接回眼前这一张
 //!
-//! 图片描述只在它到达的那一轮最清楚：批次里的 `[图片: …]` 是当前消息，
+//! 图片描述只在它到达的那一轮最清楚：批次里的 `[图片]` 是当前消息，
 //! 群历史只留最近 10 行，旧图很快滑出窗口。有人过一会儿说“我发的那张图”，
 //! 模型手里没有“那张”的锚点，就可能从长期记忆里抓一张无关的图来顶替。
 //!
-//! 这里给每个会话留一小份最近图片台账（只在内存、最多 8 条、30 分钟过期）。
-//! 当本轮有人用指代说法提到图时，在她的提示里补一行第二人称体验：
-//! 那指的是谁在多久前发的哪张图；最近真的没有图时，也明确说没有。
-//! 不调用模型、不写盘、不碰 1ms 主循环。
+//! 这里给每个会话留一小份最近图片台账（只在内存、最多 8 条、30 分钟过期），
+//! 记的是图片源而不是文字描述：当本轮有人用指代说法提到图时，在她的提示里
+//! 补一行绑定，并把那张图本身重新附进这一轮消息，让模型直接理解。
+//! 最近真的没有图时，也明确说没有。不调用模型、不写盘、不碰 1ms 主循环。
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
@@ -18,7 +18,7 @@ use crate::util::MutexExt;
 pub(crate) const IMAGE_CONTEXT_TTL_MS: u64 = 30 * 60 * 1000;
 /// 每个会话最多记几张
 const MAX_IMAGES_PER_SCOPE: usize = 8;
-/// 5 秒内同一个人同一描述只记一次（巡检与正常批次可能重复感知）
+/// 5 秒内同一个人同一图片源只记一次（巡检与正常批次可能重复感知）
 const DEDUP_WINDOW_MS: u64 = 5_000;
 
 /// 指代图片的说法
@@ -78,8 +78,15 @@ impl Scope {
 struct RecentImage {
     sender: u64,
     at_ms: u64,
-    /// 防注入过滤后的描述；没识别出来时为 None
-    description: Option<String>,
+    /// 可以直接重新交给主模型理解的图片源（拿不到图时为空）
+    sources: Vec<String>,
+}
+
+/// 指代命中的绑定行，连同需要重新附进这一轮消息的图片源
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ImageContextBlock {
+    pub(crate) line: String,
+    pub(crate) images: Vec<String>,
 }
 
 static RECENT_IMAGES: OnceLock<Mutex<HashMap<Scope, VecDeque<RecentImage>>>> = OnceLock::new();
@@ -88,46 +95,39 @@ fn store() -> &'static Mutex<HashMap<Scope, VecDeque<RecentImage>>> {
     RECENT_IMAGES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// 记下一批刚到的图片。`image_count` 来自原始消息，识别失败的图也要占位——
-/// “有人发过图”本身就是上下文，不能因为没看清就当没发生。
-pub(crate) fn remember(
-    scope: Scope,
-    sender: u64,
-    image_count: usize,
-    descriptions: &[String],
-    at_ms: u64,
-) {
-    if image_count == 0 {
-        return;
-    }
-    let mut slots: Vec<Option<String>> = descriptions
-        .iter()
-        .map(|desc| safe_description(desc))
-        .collect();
-    slots.truncate(image_count);
-    slots.resize(image_count, None);
-
-    let mut map = store().lock_recover();
-    let entries = map.entry(scope).or_default();
+fn prune(entries: &mut VecDeque<RecentImage>, at_ms: u64) {
     while entries
         .front()
         .is_some_and(|old| at_ms.saturating_sub(old.at_ms) > IMAGE_CONTEXT_TTL_MS)
     {
         entries.pop_front();
     }
-    for description in slots {
-        let duplicate = entries.back().is_some_and(|last| {
-            last.sender == sender
-                && last.description == description
-                && at_ms.saturating_sub(last.at_ms) <= DEDUP_WINDOW_MS
-        });
-        if duplicate {
-            continue;
-        }
+}
+
+/// 记下一批刚到的一张图（含多图消息里的多张源）。
+///
+/// `sources` 为空表示确实有人发过图，但这轮拿不到图片内容（例如识图被关闭），
+/// 仍要占位，不能因为没拿到图就当没发生。
+pub(crate) fn remember(scope: Scope, sender: u64, sources: &[String], at_ms: u64) {
+    let sources: Vec<String> = sources
+        .iter()
+        .map(|source| source.trim())
+        .filter(|source| !source.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let mut map = store().lock_recover();
+    let entries = map.entry(scope).or_default();
+    prune(entries, at_ms);
+    let duplicate = entries.back().is_some_and(|last| {
+        last.sender == sender
+            && last.sources == sources
+            && at_ms.saturating_sub(last.at_ms) <= DEDUP_WINDOW_MS
+    });
+    if !duplicate {
         entries.push_back(RecentImage {
             sender,
             at_ms,
-            description,
+            sources,
         });
     }
     while entries.len() > MAX_IMAGES_PER_SCOPE {
@@ -135,23 +135,16 @@ pub(crate) fn remember(
     }
 }
 
-fn safe_description(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if crate::anti_injection::check_memory_entry(trimmed).passed {
-        Some(trimmed.to_owned())
-    } else {
-        None
-    }
-}
-
-/// 本轮消息如果提到“图”，返回一行可以塞进提示的上下文；没提到就不出现。
+/// 本轮消息如果提到“图”，返回一行绑定上下文和要重新附上的图片源；没提到就不出现。
 ///
 /// `asker` 是这句话的发送者：说“我发的”时只看他自己发的图。
-pub(crate) fn context_block(scope: Scope, asker: u64, message: &str, at_ms: u64) -> Option<String> {
-    // 只看她自己说的话：VLM 描述里常出现「图里 / 图上」，不能当成有人在指代
+pub(crate) fn context_block(
+    scope: Scope,
+    asker: u64,
+    message: &str,
+    at_ms: u64,
+) -> Option<ImageContextBlock> {
+    // 只看她自己说的话：图片占位里的描述可能包含「图里 / 图上」，不能当成有人在指代
     let spoken = strip_image_markers(message);
     if !mentions_image(&spoken) {
         return None;
@@ -159,12 +152,7 @@ pub(crate) fn context_block(scope: Scope, asker: u64, message: &str, at_ms: u64)
     let first_person = mentions_own_image(&spoken);
     let mut map = store().lock_recover();
     let entries = map.entry(scope).or_default();
-    while entries
-        .front()
-        .is_some_and(|old| at_ms.saturating_sub(old.at_ms) > IMAGE_CONTEXT_TTL_MS)
-    {
-        entries.pop_front();
-    }
+    prune(entries, at_ms);
     let picked = pick(entries, asker, first_person, at_ms).cloned();
     if entries.is_empty() {
         map.remove(&scope);
@@ -173,21 +161,30 @@ pub(crate) fn context_block(scope: Scope, asker: u64, message: &str, at_ms: u64)
     Some(match picked {
         Some(image) => {
             let name = sender_name(image.sender, scope);
-            render(scope, &image, &name, at_ms)
+            ImageContextBlock {
+                line: render(scope, &image, &name, at_ms),
+                images: image.sources,
+            }
         }
-        None if first_person => format!(
-            "（关于图：{} 最近半小时没在{}发过图；别把别人的图或更早的记忆当成对方发的）",
-            sender_name(asker, scope),
-            scope.where_text()
-        ),
-        None => format!(
-            "（关于图：这轮提到了图，但最近半小时{}没有图；别拿更早的记忆顶替）",
-            scope.where_text()
-        ),
+        None if first_person => ImageContextBlock {
+            line: format!(
+                "（关于图：{} 最近半小时没在{}发过图；别把别人的图或更早的记忆当成对方发的）",
+                sender_name(asker, scope),
+                scope.where_text()
+            ),
+            images: Vec::new(),
+        },
+        None => ImageContextBlock {
+            line: format!(
+                "（关于图：这轮提到了图，但最近半小时{}没有图；别拿更早的记忆顶替）",
+                scope.where_text()
+            ),
+            images: Vec::new(),
+        },
     })
 }
 
-/// 去掉 `[图片1: 描述]` / `[图片]` 这类占位，保留发送者真正的文字。
+/// 去掉 `[图片1: …]` / `[图片]` 这类占位，保留发送者真正的文字。
 /// 描述里会嵌套 `[照片]` / `[表情包]` 前缀，所以按方括号深度配对。
 fn strip_image_markers(message: &str) -> String {
     let mut out = String::with_capacity(message.len());
@@ -262,28 +259,28 @@ fn render(scope: Scope, image: &RecentImage, sender_name: &str, at_ms: u64) -> S
     } else {
         format!("{sender_name} {} 分钟前", secs / 60)
     };
-    match &image.description {
-        Some(desc) => format!(
-            "（关于图：{who}在{}发过一张图——{desc}。这轮说的“图”就是这张）",
+    if image.sources.is_empty() {
+        format!(
+            "（关于图：{who}在{}发过一张图，但这轮拿不到那张图；别拿更早的记忆当成这张）",
             scope.where_text()
-        ),
-        None => format!(
-            "（关于图：{who}在{}发过一张图，但当时没看清内容；别拿更早的记忆当成这张）",
+        )
+    } else {
+        format!(
+            "（关于图：{who}在{}发过一张图，图已经重新放在这轮消息里；这轮说的“图”就是这张）",
             scope.where_text()
-        ),
+        )
     }
 }
 
-/// 她看到的那一行由调用方拼进 user 提示；这里只给内容，不做发送。
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn entry(sender: u64, at_ms: u64, description: Option<&str>) -> RecentImage {
+    fn entry(sender: u64, at_ms: u64, sources: &[&str]) -> RecentImage {
         RecentImage {
             sender,
             at_ms,
-            description: description.map(str::to_owned),
+            sources: sources.iter().map(|source| (*source).to_owned()).collect(),
         }
     }
 
@@ -307,40 +304,64 @@ mod tests {
     fn picks_recent_image_and_drops_expired_ones() {
         let now = 10_000_000;
         let entries = VecDeque::from([
-            entry(1, now - IMAGE_CONTEXT_TTL_MS - 1, Some("过期")),
-            entry(1, now - 60_000, Some("阿伟的图")),
-            entry(2, now - 10_000, Some("小明的图")),
+            entry(1, now - IMAGE_CONTEXT_TTL_MS - 1, &["https://example.test/expired"]),
+            entry(1, now - 60_000, &["https://example.test/aw"]),
+            entry(2, now - 10_000, &["https://example.test/ming"]),
         ]);
         let picked = pick(&entries, 1, true, now).expect("应该选中阿伟自己的图");
-        assert_eq!(picked.description.as_deref(), Some("阿伟的图"));
+        assert_eq!(picked.sources, vec!["https://example.test/aw"]);
         assert!(pick(&entries, 3, true, now).is_none());
         let latest = pick(&entries, 1, false, now).expect("应该选中最新一张");
-        assert_eq!(latest.description.as_deref(), Some("小明的图"));
+        assert_eq!(latest.sources, vec!["https://example.test/ming"]);
     }
 
     #[test]
-    fn renders_sender_age_and_unrecognised_content() {
+    fn remember_keeps_all_sources_of_multi_image_message() {
+        let now = 10_000_000;
+        let scope = Scope::Group(9_999_992);
+        remember(
+            scope,
+            1,
+            &[
+                "https://example.test/a.png".to_string(),
+                "https://example.test/b.png".to_string(),
+            ],
+            now - 180_000,
+        );
+        let picked = {
+            let map = store().lock_recover();
+            let entries = map.get(&scope).expect("应记下这张图");
+            pick(entries, 1, true, now).cloned().expect("应选中自己的图")
+        };
+        assert_eq!(
+            picked.sources,
+            vec!["https://example.test/a.png", "https://example.test/b.png"]
+        );
+        store().lock_recover().remove(&scope);
+    }
+
+    #[test]
+    fn renders_sender_age_and_missing_image() {
         let now = 10_000_000;
         let line = render(
             Scope::Group(42),
-            &entry(1, now - 180_000, Some("Steam 弹窗")),
+            &entry(1, now - 180_000, &["https://example.test/a.png"]),
             "阿伟",
             now,
         );
         assert!(line.contains("阿伟 3 分钟前"));
         assert!(!line.contains("你自己"));
-        assert!(line.contains("Steam 弹窗"));
         assert!(line.contains("这个群"));
-        let unseen = render(Scope::Group(42), &entry(1, now - 5_000, None), "阿伟", now);
-        assert!(unseen.contains("没看清"));
+        let unseen = render(Scope::Group(42), &entry(1, now - 5_000, &[]), "阿伟", now);
+        assert!(unseen.contains("拿不到"));
         assert!(unseen.contains("阿伟刚刚"));
     }
 
     #[test]
     fn remember_dedupes_within_window() {
         let scope = Scope::Group(9_999_991);
-        remember(scope, 7, 1, &["一张截图".to_string()], 1_000_000);
-        remember(scope, 7, 1, &["一张截图".to_string()], 1_001_000);
+        remember(scope, 7, &["https://example.test/a".to_string()], 1_000_000);
+        remember(scope, 7, &["https://example.test/a".to_string()], 1_001_000);
         assert_eq!(store().lock_recover().get(&scope).map(VecDeque::len), Some(1));
         store().lock_recover().remove(&scope);
     }

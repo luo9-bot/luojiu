@@ -47,13 +47,84 @@ pub(crate) struct ChatRequest {
     pub thinking: Option<serde_json::Value>,
 }
 
+// ── 多模态消息内容 ──────────────────────────────────────────────
+
+/// 一条消息的 content：纯文本仍是字符串，带图片时是内容分段数组
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub(crate) enum MessageContent {
+    Text(String),
+    Parts(Vec<ContentPart>),
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum ContentPart {
+    Text { text: String },
+    ImageUrl { image_url: ImageUrlPart },
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct ImageUrlPart {
+    pub url: String,
+}
+
+impl MessageContent {
+    pub(crate) fn text(text: impl Into<String>) -> Self {
+        Self::Text(text.into())
+    }
+
+    /// 取纯文本；响应即使按内容分段返回，也只拼接 text 段
+    pub(crate) fn plain_text(&self) -> String {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Parts(parts) => parts
+                .iter()
+                .filter_map(|part| match part {
+                    ContentPart::Text { text } => Some(text.as_str()),
+                    ContentPart::ImageUrl { .. } => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub(crate) struct ChatMessage {
     pub role: String,
     #[serde(default)]
-    pub content: Option<String>,
+    pub content: Option<MessageContent>,
     #[serde(default)]
     pub tool_calls: Option<Vec<ToolCall>>,
+}
+
+impl ChatMessage {
+    pub(crate) fn text(role: &str, content: impl Into<String>) -> Self {
+        Self {
+            role: role.to_owned(),
+            content: Some(MessageContent::text(content)),
+            tool_calls: None,
+        }
+    }
+
+    /// 当前轮用户消息：文本占位在前，图片按出现顺序作为多模态分段附后
+    pub(crate) fn user_with_images(text: impl Into<String>, images: &[String]) -> Self {
+        let text = text.into();
+        if images.is_empty() {
+            return Self::text("user", text);
+        }
+        let mut parts = Vec::with_capacity(images.len() + 1);
+        parts.push(ContentPart::Text { text });
+        parts.extend(images.iter().cloned().map(|url| ContentPart::ImageUrl {
+            image_url: ImageUrlPart { url },
+        }));
+        Self {
+            role: "user".to_owned(),
+            content: Some(MessageContent::Parts(parts)),
+            tool_calls: None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -85,4 +156,37 @@ pub(crate) enum ToolOutcome {
     Continue(String),
     /// 立即结束循环且不产生任何发言（如 finish 工具 = 她选择沉默）
     Abort,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multimodal_user_message_serializes_as_content_parts() {
+        let msg = ChatMessage::user_with_images(
+            "看这个[图片1]",
+            &["data:image/png;base64,AAA".to_string()],
+        );
+        let json = serde_json::to_value(&msg).unwrap();
+        assert_eq!(json["content"][0]["type"], "text");
+        assert_eq!(json["content"][0]["text"], "看这个[图片1]");
+        assert_eq!(json["content"][1]["type"], "image_url");
+        assert_eq!(json["content"][1]["image_url"]["url"], "data:image/png;base64,AAA");
+    }
+
+    #[test]
+    fn text_messages_keep_string_content_and_parse_part_responses() {
+        let json = serde_json::to_value(ChatMessage::text("user", "你好")).unwrap();
+        assert_eq!(json["content"], "你好");
+        let parsed: ChatMessage = serde_json::from_value(serde_json::json!({
+            "role": "assistant",
+            "content": [
+                {"type": "text", "text": "第一段"},
+                {"type": "image_url", "image_url": {"url": "x"}}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(parsed.content.unwrap().plain_text(), "第一段");
+    }
 }

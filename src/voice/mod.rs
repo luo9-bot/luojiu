@@ -59,30 +59,38 @@ pub(crate) enum VoiceAction {
     Silent,
 }
 
-/// 有人提到“那张图”时，把话接到最近看过的图上
+/// 有人提到“那张图”时，把话接到最近看过的图上，并取回要重新附上的图片源
 ///
 /// 放在“刚刚发生”后面：这是这一轮最新的事实，不是旧经历。
-fn image_context_lines<'a>(
+fn image_context_blocks<'a>(
     scope: image_context::Scope,
     speakers: impl Iterator<Item = (u64, &'a str)>,
-) -> Vec<String> {
+) -> (Vec<String>, Vec<String>) {
     let now = crate::util::now_millis();
     let mut lines: Vec<String> = Vec::new();
+    let mut images: Vec<String> = Vec::new();
     for (user_id, text) in speakers {
-        if let Some(line) = image_context::context_block(scope, user_id, text, now) {
-            if !lines.contains(&line) {
-                lines.push(line);
+        if let Some(block) = image_context::context_block(scope, user_id, text, now) {
+            if !lines.contains(&block.line) {
+                lines.push(block.line);
+            }
+            for image in block.images {
+                if !images.contains(&image) {
+                    images.push(image);
+                }
             }
         }
     }
-    lines
+    (lines, images)
 }
 
 /// 群聊里一条待处理的发言
 pub(crate) struct GroupUtterance {
     pub user_id: u64,
-    /// 感知内容（已剥离 CQ 码的正文）
+    /// 感知内容（已剥离 CQ 码的正文，图片占位保留）
     pub text: String,
+    /// 这条消息附带的普通图片源，直传主模型多模态
+    pub images: Vec<String>,
     /// 这条消息 @ 到的 QQ 号
     ///
     /// 必须从**原始 CQ 文本**解析：`text` 已经过
@@ -180,12 +188,22 @@ pub(crate) fn speak_group(
     }
     let new_perceptions = new_lines.join("\n");
     let mut user_content = stream_user_content(&new_perceptions);
-    for line in image_context_lines(
+    let (context_lines, context_images) = image_context_blocks(
         image_context::Scope::Group(group_id),
         utterances.iter().map(|u| (u.user_id, u.text.as_str())),
-    ) {
+    );
+    let mut turn_images: Vec<String> = utterances
+        .iter()
+        .flat_map(|u| u.images.iter().cloned())
+        .collect();
+    for line in context_lines {
         user_content.push_str("\n\n");
         user_content.push_str(&line);
+    }
+    for image in context_images {
+        if !turn_images.contains(&image) {
+            turn_images.push(image);
+        }
     }
     if let Some(block) = group_history_block(group_id, utterances.len()) {
         user_content.push_str("\n\n");
@@ -238,6 +256,7 @@ pub(crate) fn speak_group(
         &system,
         &[],
         &user_content,
+        &turn_images,
         &tools,
         cfg.conversation.voice_max_rounds,
         |name, args| execute_tool(name, args, group_id, primary, &involved, &transcript_tail),
@@ -265,11 +284,12 @@ pub(crate) fn speak_group(
 
 /// 私聊开口：一对一，她全神贯注
 ///
-/// `message` 是刚刚发生的感知内容（含图片描述）；`extra_system` 允许
-/// 调用方追加特殊场景指令（如对话结束检测提示）。
+/// `message` 是刚刚发生的感知内容（含图片占位），`images` 是当前轮图片源；
+/// `extra_system` 允许调用方追加特殊场景指令（如对话结束检测提示）。
 pub(crate) fn speak_private(
     user_id: u64,
     message: &str,
+    images: &[String],
     history: &[(String, String)],
     extra_system: Option<&str>,
 ) -> VoiceAction {
@@ -299,12 +319,19 @@ pub(crate) fn speak_private(
     // 她惦记这个人的心事进入感官（读取侧滤壳：这些 reason 落盘且反复回灌 prompt）
     let loops = mind::wake::sanitize_reasons(mind::wake::pending_reasons_for(user_id));
     let mut user_content = stream_user_content(message);
-    for line in image_context_lines(
+    let (context_lines, context_images) = image_context_blocks(
         image_context::Scope::Private(user_id),
         std::iter::once((user_id, message)),
-    ) {
+    );
+    let mut turn_images: Vec<String> = images.to_vec();
+    for line in context_lines {
         user_content.push_str("\n\n");
         user_content.push_str(&line);
+    }
+    for image in context_images {
+        if !turn_images.contains(&image) {
+            turn_images.push(image);
+        }
     }
     if !loops.is_empty() {
         user_content.push_str("\n\n你惦记的：\n");
@@ -349,6 +376,7 @@ pub(crate) fn speak_private(
         &system,
         history,
         &user_content,
+        &turn_images,
         &tools,
         cfg.conversation.voice_max_rounds,
         |name, args| execute_tool(name, args, 0, user_id, &[user_id], &transcript_tail),
@@ -436,6 +464,7 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
         &system,
         &history,
         &decision_content,
+        &[],
         &decision_tools,
         4,
         |name, args| {

@@ -126,10 +126,12 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 | `conversation/history.rs` | **私聊历史落盘**：重启后接回最近 72 小时的对话，遗忘时内存与状态库一起清 |
 | `conversation/context.rs` | 场景上下文：状态以第一人称体验注入 |
 | `conversation/perception.rs` | **消息段转写**：文本、@、图片、语音、文件、转发、卡片、引用逐段成句；未知段留类型名，段参数（URL / file key / rkey）不外泄 |
+| `conversation/observe.rs` | **图片感知**：普通图片只留 `[图片N]` 占位，图片源随当前轮消息直传对话主模型；表情包沿用缓存描述；长期/工作记忆文字描述后台异步沉淀 |
+| `conversation/image_context.rs` | **最近图片台账**：内存按会话记图片源；有人指代「这张图 / 我发的那张图」时补绑定行并重新附上原图 |
 | `conversation/attention.rs` | 注意力机制 |
 | `conversation/drift.rs` | **注意力漂移**：发散—回钩—短反应三层档位 |
-| `voice/mod.rs` | **语音合一**：单次 LLM 调用同时完成感知、决策（说话/沉默/表情包）和表达 |
-| `ai/tool_loop.rs` | 多轮工具循环：纯文本响应即发言，空响应即沉默 |
+| `voice/mod.rs` | **语音合一**：单次 LLM 调用同时完成感知、决策（说话/沉默/表情包）和表达；把当前轮与指代命中的图片源交给工具循环 |
+| `ai/tool_loop.rs` | 多轮工具循环：当前轮图片以多模态内容分段附在 user 消息；纯文本响应即发言，空响应即沉默 |
 
 #### 突发聚合（`state::BatchBuffer` + `conversation/batch.rs`）
 
@@ -228,7 +230,7 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 | 群禁言静默 | `mute.rs` | 记下她在哪些群被禁言（带截止时刻或等解禁）；`notice` 写入、群批次决策前读取，禁言期间仍听群里的历史与感官，但不调用模型、不尝试发言；状态落 `mute.json` 重启不丢 |
 | 好友申请与群邀请 | `request.rs` | 订阅 `luo9_request`：加好友 / 邀请她进群 / 进群申请写进感官；附言剥 CQ、按字符截断并过滤壳；待处理台账落 `requests.json`，WebUI「系统 → 申请」由管理员同意/拒绝，再调 `set_friend_add_request` / `set_group_add_request` |
 | 人物档案 | `person_info/` | 用户关系、记忆点、群昵称 |
-| 视觉处理 | `vision/` | 图片 CQ 码解析、图片 URL 提取 |
+| 视觉处理 | `vision/` | 图片 CQ 码解析、URL 提取、对话主模型图片源准备与兼容视觉 API 输入 |
 | Emoji 处理 | `emoji/` | Unicode emoji 过滤、纯 emoji 检测 |
 | 消息发送 | `sender/` | 分段处理、打字延迟、安全检查 |
 | Prompt 管理 | `prompt/` | 外部化 AI prompt，占位符替换，热重载 |

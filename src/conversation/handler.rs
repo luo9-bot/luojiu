@@ -63,7 +63,8 @@ pub(crate) fn process_message(user_id: u64, message: &str) {
     let cfg = config::get();
     let max_history = cfg.conversation.max_history;
 
-    let ai_message = crate::conversation::observe::perceive_private_message(user_id, message);
+    let perceived = crate::conversation::observe::perceive_private_message(user_id, message);
+    let ai_message = perceived.text;
 
     // 追加用户消息到对话历史
     crate::conversation::history::push(user_id, "user", &ai_message, max_history);
@@ -132,7 +133,13 @@ pub(crate) fn process_message(user_id: u64, message: &str) {
         }
     });
 
-    let action = voice::speak_private(user_id, &ai_message, &history, extra_system.as_deref());
+    let action = voice::speak_private(
+        user_id,
+        &ai_message,
+        &perceived.images,
+        &history,
+        extra_system.as_deref(),
+    );
     if !matches!(&action, VoiceAction::Failed) {
         crate::mind::recall::complete_turn(&recall_ids);
     } else {
@@ -256,21 +263,25 @@ fn record_group_history(group_id: u64, utterances: &[GroupUtterance], max_histor
 fn group_utterances(group_id: u64, user_msgs: &[GroupBatch]) -> Vec<GroupUtterance> {
     user_msgs
         .iter()
-        .map(|batch| GroupUtterance {
-            user_id: batch.user_id,
-            // perceive_batch_message 已把 CQ 富文本归一、把 @ 还原成人名
-            text: perceive_batch_message(
+        .map(|batch| {
+            let perceived = perceive_batch_message(
                 group_id,
                 batch.user_id,
                 &batch.taken.messages,
                 &batch.taken.entry_ids,
-            ),
-            // @ 的判定必须走原始文本，归一化后 parse 不出 `[CQ:at,qq=…]`
-            at_targets: crate::conversation::turn::at_targets(&batch.taken.messages),
-            // 用真实到达时刻排序：工作记忆时间戳只有秒级精度，
-            // 同一秒内两个人的话谁先谁后会退化成哈希顺序
-            ts: batch.first_arrival(),
-            ts_ms: batch.sort_key_ms(),
+            );
+            GroupUtterance {
+                user_id: batch.user_id,
+                // perceive_batch_message 已把 CQ 富文本归一、把 @ 还原成人名
+                text: perceived.text,
+                images: perceived.images,
+                // @ 的判定必须走原始文本，归一化后 parse 不出 `[CQ:at,qq=…]`
+                at_targets: crate::conversation::turn::at_targets(&batch.taken.messages),
+                // 用真实到达时刻排序：工作记忆时间戳只有秒级精度，
+                // 同一秒内两个人的话谁先谁后会退化成哈希顺序
+                ts: batch.first_arrival(),
+                ts_ms: batch.sort_key_ms(),
+            }
         })
         .collect()
 }
@@ -302,7 +313,8 @@ pub(crate) fn process_group_batch(group_id: u64, user_msgs: &[GroupBatch]) {
             let perceived = perceive_batch_message(group_id, *user_id, messages, timestamps);
             crisis_utterances.push(GroupUtterance {
                 user_id: *user_id,
-                text: perceived,
+                text: perceived.text,
+                images: perceived.images,
                 // @ 必须从原始文本取：perceive 已把 CQ 码还原成人名
                 at_targets: crate::conversation::turn::at_targets(messages),
                 ts: batch.first_arrival(),

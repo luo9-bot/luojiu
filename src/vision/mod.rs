@@ -270,6 +270,39 @@ fn prepare_image(source: &str, settings: &VisionSettings) -> Result<String, VlmE
     ))
 }
 
+/// 对话主模型直接看图的图片源整理：QQ/HTTP 链接按主 API 规则下载并转 data URL。
+///
+/// 与识图共用同一份资源解析与大小限制；这里不调用视觉模型，图片本身作为
+/// 多模态分段随当前轮 user 消息交给对话模型理解。
+pub(crate) fn prepare_chat_images(sources: &[String]) -> Vec<String> {
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    let cfg = config::get();
+    if !cfg.vision.enabled() {
+        return Vec::new();
+    }
+    let settings = VisionSettings {
+        base_url: cfg.base_url.clone(),
+        api_key: cfg.api_key.clone(),
+        model: cfg.model.clone(),
+        api_format: VisionApiFormat::ChatCompletions,
+        detail: cfg.vision.detail,
+        max_image_bytes: cfg.vision.max_image_bytes.clamp(1, 32 * 1024 * 1024),
+        native_deepseek: is_deepseek(&cfg.base_url),
+    };
+    sources
+        .iter()
+        .filter_map(|source| match prepare_image(source, &settings) {
+            Ok(url) => Some(url),
+            Err(error) => {
+                debug!(%error, "vision: 对话图片准备失败");
+                None
+            }
+        })
+        .collect()
+}
+
 /// 所有识图、表情包描述和表情包选择共用此调用路径。
 pub(crate) fn call_vlm(images: &[&str], prompt: &str, max_tokens: u32) -> Result<String, VlmError> {
     if !crate::extension::enabled("core.vision") {

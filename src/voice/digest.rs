@@ -273,6 +273,7 @@ pub(crate) fn digest_think(input: &str) -> DigestOutcome {
         &system,
         &history,
         &decision_content,
+        &[],
         &digest_tools(),
         6,
         |name, args| {

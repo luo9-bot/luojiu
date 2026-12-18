@@ -41,6 +41,7 @@ fn observe(shape: TurnShape, detail: &str) {
 ///
 /// - `history`: 已有的对话轮次 (role, content)，role 为 "user"/"assistant"
 /// - `user_content`: 本轮用户内容（当前消息或群聊场景记录）
+/// - `images`: 本轮图片源（QQ URL / Base64 / 本地文件等），转成多模态分段直传模型
 /// - `on_tool`: 工具执行回调，返回 `Continue(结果)` 继续推理，`Abort` 立即沉默
 ///
 /// 返回 [`Utterance`]：要么是她要说的话，要么是一次**带原因**的沉默。
@@ -49,30 +50,21 @@ pub(crate) fn run_tool_loop(
     system_prompt: &str,
     history: &[(String, String)],
     user_content: &str,
+    images: &[String],
     tools: &[Tool],
     max_rounds: u32,
     mut on_tool: impl FnMut(&str, &serde_json::Value) -> ToolOutcome,
 ) -> Utterance {
     let cfg = config::get();
 
-    let mut messages: Vec<ChatMessage> = Vec::with_capacity(history.len() + 2);
-    messages.push(ChatMessage {
-        role: "system".to_string(),
-        content: Some(system_prompt.to_string()),
-        tool_calls: None,
-    });
+    // 图片源在进入循环前一次性整理成模型能直接读的 data URL；每轮复用
+    let images = crate::vision::prepare_chat_images(images);
+    let mut messages: Vec<ChatMessage> = Vec::with_capacity(history.len() + 3);
+    messages.push(ChatMessage::text("system", system_prompt));
     for (role, content) in history {
-        messages.push(ChatMessage {
-            role: role.clone(),
-            content: Some(content.clone()),
-            tool_calls: None,
-        });
+        messages.push(ChatMessage::text(role, content.clone()));
     }
-    messages.push(ChatMessage {
-        role: "user".to_string(),
-        content: Some(user_content.to_string()),
-        tool_calls: None,
-    });
+    messages.push(ChatMessage::user_with_images(user_content, &images));
 
     // 泄漏守门用全局工具清单：模型可能把本次没提供给它的工具名
     // （回神阶段的 say/catch_up、睡前整理的 write_diary…）写成文字
@@ -125,7 +117,7 @@ pub(crate) fn run_tool_loop(
             let has_narration = message
                 .content
                 .as_ref()
-                .is_some_and(|c| !c.trim().is_empty());
+                .is_some_and(|c| !c.plain_text().trim().is_empty());
             if has_narration {
                 debug!(
                     round,
@@ -155,20 +147,22 @@ pub(crate) fn run_tool_loop(
                 // 工具主动要求收场（例如 say 已产出、或 finish）：这是她的决定
                 ToolOutcome::Abort => return Utterance::silent(SilenceCause::Chose),
                 ToolOutcome::Continue(result) => {
-                    messages.push(ChatMessage {
-                        role: "user".to_string(),
-                        content: Some(format!(
+                    messages.push(ChatMessage::text(
+                        "user",
+                        format!(
                             "（你刚才调用了 {name}）\n[执行结果]\n{result}\n\n请继续：直接输出你要说的话（输出即发言），或调用 finish 保持沉默。"
-                        )),
-                        tool_calls: None,
-                    });
+                        ),
+                    ));
                 }
             }
             continue;
         }
 
         // 纯文本响应 = 她要说的话（先过泄漏守门）
-        let mut text = message.content.unwrap_or_default();
+        let mut text = message
+            .content
+            .map(|content| content.plain_text())
+            .unwrap_or_default();
         if let Some(pos) = text.find("</think>") {
             text = text[pos + 8..].to_string();
         }
@@ -203,13 +197,12 @@ pub(crate) fn run_tool_loop(
                 });
             }
             debug!(round, tool = leaked, "tool_loop: leaked tool call as text");
-            messages.push(ChatMessage {
-                role: "user".to_string(),
-                content: Some(format!(
+            messages.push(ChatMessage::text(
+                "user",
+                format!(
                     "（你把 {leaked} 的调用当成文字输出了——工具只能通过系统的工具调用机制使用，永远不能出现在发言文字里。）\n\n请继续：直接输出你要说的话（输出即发言），或通过工具调用机制调用 finish 保持沉默。"
-                )),
-                tool_calls: None,
-            });
+                ),
+            ));
             continue;
         }
 
