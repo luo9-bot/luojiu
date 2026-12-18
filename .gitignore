@@ -33,11 +33,13 @@ test_*.rs
 
 luo9*.txt
 *.md
+!AGENTS.md
 
 *.diff
 .npm-cache/
 *cache*/
 
+# docs/ 只是本机设计/验收草稿：永不进版本库，也不推送
 docs/
 
 package-lock.json
