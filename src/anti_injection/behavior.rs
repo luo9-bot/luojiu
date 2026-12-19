@@ -154,6 +154,24 @@ impl UserBehavior {
     pub(crate) fn should_silent_ban(&self) -> bool {
         self.reputation.content < 0.2 && self.high_severity_count >= 3
     }
+
+    /// 是否处于自动限制状态（封禁、静默封禁或识图禁用）
+    pub(crate) fn has_restriction(&self) -> bool {
+        self.banned || self.silent_banned || self.vision_disabled
+    }
+
+    /// 解除全部自动限制并重置违规计数
+    pub(crate) fn release_restrictions(&mut self) {
+        self.banned = false;
+        self.silent_banned = false;
+        self.vision_disabled = false;
+        self.reputation.content = 0.5;
+        self.reputation.trust = 0.5;
+        self.violation_count = 0;
+        self.high_severity_count = 0;
+        self.severity_score = 0.0;
+        self.last_violation = None;
+    }
 }
 
 // ── 磁盘持久化 ──────────────────────────────────────────────────
@@ -394,16 +412,10 @@ pub(crate) fn check_and_apply_auto_ban(user_id: u64, threshold: u32) -> bool {
     })
 }
 
-/// 解封用户
+/// 解封用户：解除封禁、静默封禁与识图禁用，并重置信誉与违规计数
 pub(crate) fn unban_user(user_id: u64) {
     with_behavior_mut(user_id, |b| {
-        b.banned = false;
-        b.silent_banned = false;
-        b.reputation.content = 0.5;
-        b.reputation.trust = 0.5;
-        b.violation_count = 0;
-        b.high_severity_count = 0;
-        b.severity_score = 0.0;
+        b.release_restrictions();
         info!(user_id, "用户已被完全解封");
     });
 }
@@ -427,27 +439,49 @@ pub(crate) fn reset_reputation(user_id: u64) {
     });
 }
 
+/// 单个用户的风险状态摘要
+fn status_json(user_id: u64, b: &UserBehavior) -> serde_json::Value {
+    serde_json::json!({
+        "user_id": user_id,
+        "content_reputation": b.reputation.content,
+        "spam_reputation": b.reputation.spam,
+        "trust_reputation": b.reputation.trust,
+        "combined_reputation": b.reputation.combined(),
+        "violation_count": b.violation_count,
+        "high_severity_count": b.high_severity_count,
+        "severity_score": b.severity_score,
+        "banned": b.banned,
+        "silent_banned": b.silent_banned,
+        "vision_disabled": b.vision_disabled,
+        "restricted": b.has_restriction(),
+        "last_violation": b.last_violation,
+        "penalty_multiplier": b.reputation.penalty_multiplier(),
+        "context_messages": b.recent_messages.len(),
+    })
+}
+
 /// 全用户风险状态摘要（供管理 API 使用）
 pub(crate) fn get_all_user_statuses() -> Vec<serde_json::Value> {
     let map = load_behaviors();
-    map.iter()
-        .map(|(uid, b)| {
-            serde_json::json!({
-                "user_id": uid,
-                "content_reputation": b.reputation.content,
-                "spam_reputation": b.reputation.spam,
-                "trust_reputation": b.reputation.trust,
-                "combined_reputation": b.reputation.combined(),
-                "violation_count": b.violation_count,
-                "high_severity_count": b.high_severity_count,
-                "severity_score": b.severity_score,
-                "banned": b.banned,
-                "silent_banned": b.silent_banned,
-                "vision_disabled": b.vision_disabled,
-                "penalty_multiplier": b.reputation.penalty_multiplier(),
-                "context_messages": b.recent_messages.len(),
-            })
-        })
+    let mut users: Vec<(&u64, &UserBehavior)> = map.iter().collect();
+    users.sort_by_key(|(uid, _)| **uid);
+    users
+        .into_iter()
+        .map(|(uid, behavior)| status_json(*uid, behavior))
+        .collect()
+}
+
+/// 当前仍处于自动限制状态的全用户摘要（滤壳与安全页使用）
+pub(crate) fn get_restricted_user_statuses() -> Vec<serde_json::Value> {
+    let map = load_behaviors();
+    let mut users: Vec<(&u64, &UserBehavior)> = map
+        .iter()
+        .filter(|(_, behavior)| behavior.has_restriction())
+        .collect();
+    users.sort_by_key(|(uid, _)| **uid);
+    users
+        .into_iter()
+        .map(|(uid, behavior)| status_json(*uid, behavior))
         .collect()
 }
 
@@ -532,5 +566,38 @@ mod tests {
         behavior.record_violation(1.0);
         assert!(behavior.reputation.content > 0.9);
         assert_eq!(behavior.high_severity_count, 0);
+    }
+
+    #[test]
+    fn release_restrictions_clears_all_automatic_limits() {
+        let mut behavior = UserBehavior {
+            banned: true,
+            silent_banned: true,
+            vision_disabled: true,
+            reputation: Reputation {
+                content: 0.1,
+                trust: 0.2,
+                ..Default::default()
+            },
+            violation_count: 12,
+            high_severity_count: 4,
+            severity_score: 8.0,
+            last_violation: Some(123),
+            ..Default::default()
+        };
+        assert!(behavior.has_restriction());
+
+        behavior.release_restrictions();
+
+        assert!(!behavior.has_restriction());
+        assert!(!behavior.banned);
+        assert!(!behavior.silent_banned);
+        assert!(!behavior.vision_disabled);
+        assert_eq!(behavior.reputation.content, 0.5);
+        assert_eq!(behavior.reputation.trust, 0.5);
+        assert_eq!(behavior.violation_count, 0);
+        assert_eq!(behavior.high_severity_count, 0);
+        assert_eq!(behavior.severity_score, 0.0);
+        assert_eq!(behavior.last_violation, None);
     }
 }

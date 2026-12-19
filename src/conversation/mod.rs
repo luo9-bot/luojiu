@@ -14,26 +14,30 @@ pub(crate) mod turn;
 use crate::{batches, config, gate_read, is_admin, mind, read_shared_state};
 use tracing::{debug, info, warn};
 
-/// 记录高风险处置，但不把一次消息拦截升级成永久黑名单。
+/// 记录一次消息级安全处置。
 ///
-/// 消息处置和关系处罚分开：误判只能影响这一条消息；只有行为信誉系统
-/// 在多次高严重度证据下才会进入自动封禁状态，永久黑名单仍由人工维护。
-fn enforce_zero_tolerance(user_id: u64, action: &crate::anti_injection::Action, issues: &[String]) {
-    if !matches!(
-        action,
-        crate::anti_injection::Action::Block
-            | crate::anti_injection::Action::Ban
-            | crate::anti_injection::Action::SilentBan
-    ) {
-        return;
+/// 只有真正触发封禁/静默封禁的这一次才记 automatic_restriction；
+/// 普通消息拦截以及已限制用户继续发消息记 blocked，避免把每条被拦截的
+/// 消息都写成“自动限制”，让审计页无法分辨谁真的被限制。
+fn record_security_outcome(
+    user_id: u64,
+    result: &crate::anti_injection::DetectionResult,
+    issues: &[String],
+) {
+    let action = match result.action {
+        crate::anti_injection::Action::Block => "blocked",
+        crate::anti_injection::Action::Ban | crate::anti_injection::Action::SilentBan
+            if result.newly_restricted =>
+        {
+            "automatic_restriction"
+        }
+        crate::anti_injection::Action::Ban | crate::anti_injection::Action::SilentBan => "blocked",
+        _ => return,
+    };
+    mind::security::log_event(user_id, "perception", action, &issues.join(";"));
+    if result.newly_restricted {
+        warn!(user_id, action = ?result.action, "自动限制已生效");
     }
-    mind::security::log_event(
-        user_id,
-        "perception",
-        "automatic_restriction",
-        &issues.join(";"),
-    );
-    warn!(user_id, ?action, "高风险消息已拦截，未自动加入永久黑名单");
 }
 
 pub(crate) fn handle_group_msg(
@@ -82,7 +86,7 @@ pub(crate) fn handle_group_msg(
             .iter()
             .map(|i| format!("{i:?}"))
             .collect();
-        enforce_zero_tolerance(user_id, &check_result.action, &issue_names);
+        record_security_outcome(user_id, &check_result, &issue_names);
         match check_result.action {
             crate::anti_injection::Action::Block | crate::anti_injection::Action::Ban => {
                 warn!(
@@ -284,7 +288,7 @@ pub(crate) fn handle_private_msg(
             .iter()
             .map(|i| format!("{i:?}"))
             .collect();
-        enforce_zero_tolerance(user_id, &check_result.action, &issue_names);
+        record_security_outcome(user_id, &check_result, &issue_names);
         match check_result.action {
             crate::anti_injection::Action::Block | crate::anti_injection::Action::Ban => {
                 warn!(

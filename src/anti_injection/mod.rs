@@ -27,8 +27,9 @@ use tracing::{info, warn};
 // ── 模块公共 API ──────────────────────────────────────────────
 
 pub(crate) use behavior::{
-    enable_vision, get_all_user_statuses, get_penalty_multiplier, get_reputation, get_user_status,
-    get_violation_count, is_silent_banned, is_vision_disabled, reset_reputation, unban_user,
+    enable_vision, get_all_user_statuses, get_penalty_multiplier, get_reputation,
+    get_restricted_user_statuses, get_user_status, get_violation_count, is_banned,
+    is_silent_banned, is_vision_disabled, reset_reputation, unban_user,
 };
 pub(crate) use decision::{Action, DetectionResult, SecurityIssue};
 pub(crate) use memory_guard::{check_inner_output, check_memory_entry};
@@ -62,6 +63,7 @@ pub(crate) fn check_input(
                 issues: vec![SecurityIssue::LowReputation],
                 action: Action::Ban,
                 sanitized: None,
+                newly_restricted: false,
             };
         }
 
@@ -71,6 +73,7 @@ pub(crate) fn check_input(
                 issues: vec![SecurityIssue::LowReputation],
                 action: Action::SilentBan,
                 sanitized: decision::get_sanitized_message(&Action::SilentBan),
+                newly_restricted: false,
             };
         }
     }
@@ -134,6 +137,7 @@ pub(crate) fn check_input(
                     issues: all_issues,
                     action: Action::SilentBan,
                     sanitized: decision::get_sanitized_message(&Action::SilentBan),
+                    newly_restricted: true,
                 };
             }
 
@@ -146,6 +150,7 @@ pub(crate) fn check_input(
                     issues: all_issues,
                     action: Action::Ban,
                     sanitized: None,
+                    newly_restricted: true,
                 };
             }
         }
@@ -189,6 +194,7 @@ pub(crate) fn check_input(
         issues: all_issues,
         action,
         sanitized,
+        newly_restricted: false,
     }
 }
 
@@ -227,6 +233,7 @@ pub(crate) fn check_output(
         issues,
         action,
         sanitized,
+        newly_restricted: false,
     }
 }
 

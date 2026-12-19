@@ -251,6 +251,7 @@ pub(crate) fn handle_anti_injection(
                 let reputation = crate::anti_injection::get_reputation(user_id);
                 let violation_count = crate::anti_injection::get_violation_count(user_id);
                 let vision_disabled = crate::anti_injection::is_vision_disabled(user_id);
+                let banned = crate::anti_injection::is_banned(user_id);
                 let silent_banned = crate::anti_injection::is_silent_banned(user_id);
                 let penalty = crate::anti_injection::get_penalty_multiplier(user_id);
 
@@ -260,6 +261,7 @@ pub(crate) fn handle_anti_injection(
                     "reputation": reputation,
                     "violation_count": violation_count,
                     "vision_disabled": vision_disabled,
+                    "banned": banned,
                     "silent_banned": silent_banned,
                     "penalty_multiplier": penalty,
                 }));
@@ -301,8 +303,16 @@ pub(crate) fn handle_anti_injection(
             match action {
                 "unban" => {
                     crate::anti_injection::unban_user(user_id);
+                    crate::mind::security::log_event(user_id, "admin", "released", "解除自动限制");
+                    if let Err(error) = crate::db::db().record_audit(
+                        crate::db::Actor::Admin,
+                        "anti_injection_unban",
+                        &format!("user={user_id}"),
+                    ) {
+                        warn!(%error, user_id, "admin: 解封审计写入失败");
+                    }
                     ok(
-                        serde_json::json!({"success": true, "message": format!("用户{}已解封", user_id)}),
+                        serde_json::json!({"success": true, "message": format!("用户{}已解除自动限制", user_id)}),
                     )
                 }
                 "enable-vision" => {

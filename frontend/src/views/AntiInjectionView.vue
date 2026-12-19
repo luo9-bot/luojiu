@@ -5,20 +5,30 @@
         <h3>防注入系统</h3>
         <button class="btn btn-ghost btn-sm" @click="load">↻ 刷新</button>
       </div>
+      <div v-if="errorMsg" class="error-line">{{ errorMsg }}</div>
       <div v-if="!users.length" class="empty">暂无用户风险数据</div>
       <div v-else class="table-wrap">
         <table>
-          <thead><tr><th>用户 ID</th><th>信誉评分</th><th>违规次数</th><th>静默封禁</th><th>识图禁用</th><th>回复惩罚</th><th>操作</th></tr></thead>
+          <thead><tr><th>用户 ID</th><th>状态</th><th>信誉评分</th><th>违规次数</th><th>识图</th><th>回复惩罚</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="u in users" :key="u.user_id">
               <td class="mono">{{ u.user_id }}</td>
-              <td><div class="bar-wrap" style="width:80px"><div class="bar" :style="{ width: Math.min((u.reputation || 0) * 100, 100) + '%', background: u.reputation > 0.6 ? 'var(--success)' : u.reputation > 0.3 ? 'var(--warning)' : 'var(--danger)' }"></div></div></td>
-              <td class="mono">{{ u.violation_count || 0 }}</td>
-              <td><span class="badge" :class="u.silent_banned ? 'badge-danger' : 'badge-safe'">{{ u.silent_banned ? '是' : '否' }}</span></td>
-              <td><span class="badge" :class="u.vision_disabled ? 'badge-warn' : 'badge-safe'">{{ u.vision_disabled ? '是' : '否' }}</span></td>
+              <td>
+                <span v-if="u.banned" class="badge badge-danger">自动封禁</span>
+                <span v-if="u.silent_banned" class="badge badge-danger">静默封禁</span>
+                <span v-if="!u.banned && !u.silent_banned" class="badge badge-safe">正常</span>
+              </td>
+              <td>
+                <div class="score-cell">
+                  <div class="bar-wrap" style="width:80px"><div class="bar" :style="{ width: Math.min((u.combined_reputation || 0) * 100, 100) + '%', background: u.combined_reputation > 0.6 ? 'var(--success)' : u.combined_reputation > 0.3 ? 'var(--warning)' : 'var(--danger)' }"></div></div>
+                  <span class="mono">{{ fmtScore(u.combined_reputation) }}</span>
+                </div>
+              </td>
+              <td class="mono">{{ u.violation_count || 0 }}<span class="muted"> / 高严重度 {{ u.high_severity_count || 0 }}</span></td>
+              <td><span class="badge" :class="u.vision_disabled ? 'badge-warn' : 'badge-safe'">{{ u.vision_disabled ? '禁用' : '正常' }}</span></td>
               <td class="mono">{{ u.penalty_multiplier ? (u.penalty_multiplier).toFixed(2) + 'x' : '-' }}</td>
               <td class="actions">
-                <button class="btn btn-ghost btn-xs" @click="unban(u.user_id)" v-if="u.silent_banned">解封</button>
+                <button class="btn btn-ghost btn-xs" @click="unban(u.user_id)" v-if="u.banned || u.silent_banned">解除限制</button>
                 <button class="btn btn-ghost btn-xs" @click="unbanVision(u.user_id)" v-if="u.vision_disabled">恢复识图</button>
                 <button class="btn btn-ghost btn-xs" @click="resetRep(u.user_id)">重置信誉</button>
               </td>
@@ -35,26 +45,33 @@ import { ref, onMounted } from 'vue'
 import { api } from '../api.js'
 
 const users = ref([])
+const errorMsg = ref('')
+
+function fmtScore(value) {
+  return typeof value === 'number' ? value.toFixed(2) : '—'
+}
 
 async function load() {
+  errorMsg.value = ''
   try {
-    const d = await api('/api/anti-injection/users')
-    const list = d.users || []
-    // Enrich with status info
-    for (const u of list) {
-      try {
-        const detail = await api('/api/anti-injection/' + u.user_id)
-        Object.assign(u, detail)
-      } catch {}
-    }
-    // 按 user_id 排序，保证顺序稳定
-    list.sort((a, b) => a.user_id - b.user_id)
-    users.value = list
-  } catch {}
+    const data = await api('/api/anti-injection/users')
+    users.value = (data.users || []).sort((a, b) => a.user_id - b.user_id)
+  } catch (error) {
+    errorMsg.value = error.message || '读取用户风险状态失败'
+  }
 }
-async function unban(uid) { await api('/api/anti-injection/' + uid + '/unban', { method: 'POST' }); load() }
-async function unbanVision(uid) { await api('/api/anti-injection/' + uid + '/enable-vision', { method: 'POST' }); load() }
-async function resetRep(uid) { await api('/api/anti-injection/' + uid + '/reset-reputation', { method: 'POST' }); load() }
+async function runAction(uid, action) {
+  errorMsg.value = ''
+  try {
+    await api('/api/anti-injection/' + uid + '/' + action, { method: 'POST' })
+    await load()
+  } catch (error) {
+    errorMsg.value = error.message || '操作失败'
+  }
+}
+function unban(uid) { return runAction(uid, 'unban') }
+function unbanVision(uid) { return runAction(uid, 'enable-vision') }
+function resetRep(uid) { return runAction(uid, 'reset-reputation') }
 
 onMounted(() => { load(); window.addEventListener('refresh-all', load) })
 </script>
@@ -80,4 +97,8 @@ tr:hover td { background: var(--surface-hover); }
 .badge-danger { background: rgba(239,68,68,0.15); color: var(--danger); }
 .badge-safe { background: rgba(52,211,153,0.15); color: var(--success); }
 .badge-warn { background: rgba(251,191,36,0.15); color: var(--warning); }
+.badge + .badge { margin-left: 4px; }
+.error-line { margin-bottom: 10px; color: var(--danger); font-size: 12px; }
+.score-cell { display: flex; align-items: center; gap: 8px; }
+.muted { color: var(--text-3); font-size: 11px; }
 </style>

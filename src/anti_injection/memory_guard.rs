@@ -25,6 +25,7 @@ pub(crate) fn check_memory_entry(content: &str) -> DetectionResult {
             issues: Vec::new(),
             action: Action::Allow,
             sanitized: None,
+            newly_restricted: false,
         };
     }
     DetectionResult {
@@ -32,6 +33,7 @@ pub(crate) fn check_memory_entry(content: &str) -> DetectionResult {
         issues,
         action: Action::Block,
         sanitized: None,
+        newly_restricted: false,
     }
 }
 

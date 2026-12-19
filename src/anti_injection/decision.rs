@@ -36,6 +36,8 @@ pub(crate) struct DetectionResult {
     pub issues: Vec<SecurityIssue>,
     pub action: Action,
     pub sanitized: Option<String>,
+    /// 本次检查是否刚刚触发新的自动限制（用于只记录一次限制事件）
+    pub newly_restricted: bool,
 }
 
 /// 从 RiskScore 生成 SecurityIssue 列表

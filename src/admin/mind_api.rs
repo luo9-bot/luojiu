@@ -86,6 +86,21 @@ fn update_person_identity(rest: &[&str], body: &[u8]) -> Response<std::io::Curso
     ok(serde_json::json!({"user_id": uid, "file": file}))
 }
 
+/// 当前仍被自动限制的用户，附带平台侧称呼，后台可以直接认出是谁
+fn restricted_users_json() -> Vec<serde_json::Value> {
+    crate::anti_injection::get_restricted_user_statuses()
+        .into_iter()
+        .map(|mut user| {
+            if let Some(user_id) = user.get("user_id").and_then(|value| value.as_u64())
+                && let Some(name) = crate::person_info::get_display_name(user_id, 0)
+            {
+                user["display_name"] = serde_json::json!(name);
+            }
+            user
+        })
+        .collect()
+}
+
 pub(crate) fn handle_mind(
     method: &Method,
     segs: &[&str],
@@ -132,9 +147,10 @@ pub(crate) fn handle_mind(
             ok(serde_json::json!({"persons": persons}))
         }
         (Method::Put, "persons") => update_person_identity(rest, body),
-        (Method::Get, "security") => {
-            ok(serde_json::json!({"events": crate::mind::security::tail(300)}))
-        }
+        (Method::Get, "security") => ok(serde_json::json!({
+            "events": crate::mind::security::tail(300),
+            "restricted_users": restricted_users_json(),
+        })),
         (Method::Get, "social") => match rest.first() {
             Some(gid) => match gid.parse::<u64>() {
                 Ok(group_id) => ok(serde_json::json!({
