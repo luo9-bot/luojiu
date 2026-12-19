@@ -14,9 +14,12 @@
             <tr v-for="u in users" :key="u.user_id">
               <td class="mono">{{ u.user_id }}</td>
               <td>
-                <span v-if="u.banned" class="badge badge-danger">自动封禁</span>
-                <span v-if="u.silent_banned" class="badge badge-danger">静默封禁</span>
-                <span v-if="!u.banned && !u.silent_banned" class="badge badge-safe">正常</span>
+                <span v-if="u.exempt" class="badge badge-safe">豁免自动限制</span>
+                <template v-else>
+                  <span v-if="u.banned" class="badge badge-danger">自动封禁</span>
+                  <span v-if="u.silent_banned" class="badge badge-danger">静默封禁</span>
+                  <span v-if="!u.banned && !u.silent_banned" class="badge badge-safe">正常</span>
+                </template>
               </td>
               <td>
                 <div class="score-cell">

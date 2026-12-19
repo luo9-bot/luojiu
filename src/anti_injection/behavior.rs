@@ -349,19 +349,19 @@ pub(crate) fn record_rate_limit(user_id: u64) {
     with_behavior_mut(user_id, |b| b.record_rate_limit());
 }
 
-/// 检查是否被封禁
+/// 检查是否被封禁（拥有免自动限制权限的用户始终不生效）
 pub(crate) fn is_banned(user_id: u64) -> bool {
-    with_behavior(user_id, |b| b.banned)
+    with_behavior(user_id, |b| b.banned) && !super::is_restriction_exempt(user_id)
 }
 
-/// 检查是否被静默封禁
+/// 检查是否被静默封禁（拥有免自动限制权限的用户始终不生效）
 pub(crate) fn is_silent_banned(user_id: u64) -> bool {
-    with_behavior(user_id, |b| b.silent_banned)
+    with_behavior(user_id, |b| b.silent_banned) && !super::is_restriction_exempt(user_id)
 }
 
-/// 检查识图是否禁用
+/// 检查识图是否禁用（拥有免自动限制权限的用户始终不生效）
 pub(crate) fn is_vision_disabled(user_id: u64) -> bool {
-    with_behavior(user_id, |b| b.vision_disabled)
+    with_behavior(user_id, |b| b.vision_disabled) && !super::is_restriction_exempt(user_id)
 }
 
 /// 获取信誉
@@ -440,7 +440,10 @@ pub(crate) fn reset_reputation(user_id: u64) {
 }
 
 /// 单个用户的风险状态摘要
+///
+/// 豁免用户的旧限制标记保留在磁盘上，但对外展示与生效状态一律为未限制。
 fn status_json(user_id: u64, b: &UserBehavior) -> serde_json::Value {
+    let exempt = super::is_restriction_exempt(user_id);
     serde_json::json!({
         "user_id": user_id,
         "content_reputation": b.reputation.content,
@@ -450,10 +453,11 @@ fn status_json(user_id: u64, b: &UserBehavior) -> serde_json::Value {
         "violation_count": b.violation_count,
         "high_severity_count": b.high_severity_count,
         "severity_score": b.severity_score,
-        "banned": b.banned,
-        "silent_banned": b.silent_banned,
-        "vision_disabled": b.vision_disabled,
-        "restricted": b.has_restriction(),
+        "banned": b.banned && !exempt,
+        "silent_banned": b.silent_banned && !exempt,
+        "vision_disabled": b.vision_disabled && !exempt,
+        "restricted": b.has_restriction() && !exempt,
+        "exempt": exempt,
         "last_violation": b.last_violation,
         "penalty_multiplier": b.reputation.penalty_multiplier(),
         "context_messages": b.recent_messages.len(),
@@ -476,7 +480,9 @@ pub(crate) fn get_restricted_user_statuses() -> Vec<serde_json::Value> {
     let map = load_behaviors();
     let mut users: Vec<(&u64, &UserBehavior)> = map
         .iter()
-        .filter(|(_, behavior)| behavior.has_restriction())
+        .filter(|(uid, behavior)| {
+            !super::is_restriction_exempt(**uid) && behavior.has_restriction()
+        })
         .collect();
     users.sort_by_key(|(uid, _)| **uid);
     users
@@ -487,9 +493,10 @@ pub(crate) fn get_restricted_user_statuses() -> Vec<serde_json::Value> {
 
 /// 获取用户状态描述
 pub(crate) fn get_user_status(user_id: u64) -> String {
+    let exempt = super::is_restriction_exempt(user_id);
     with_behavior(user_id, |b| {
         format!(
-            "用户 {}:\n  内容信誉: {:.2}\n  频率信誉: {:.2}\n  信任信誉: {:.2}\n  综合信誉: {:.2}\n  违规次数: {}\n  高严重度: {}\n  封禁: {}\n  静默封禁: {}\n  识图禁用: {}\n  惩罚系数: {:.1}x\n  上下文窗口: {}条",
+            "用户 {}:\n  内容信誉: {:.2}\n  频率信誉: {:.2}\n  信任信誉: {:.2}\n  综合信誉: {:.2}\n  违规次数: {}\n  高严重度: {}\n  自动限制豁免: {}\n  封禁: {}\n  静默封禁: {}\n  识图禁用: {}\n  惩罚系数: {:.1}x\n  上下文窗口: {}条",
             user_id,
             b.reputation.content,
             b.reputation.spam,
@@ -497,9 +504,18 @@ pub(crate) fn get_user_status(user_id: u64) -> String {
             b.reputation.combined(),
             b.violation_count,
             b.high_severity_count,
-            if b.banned { "是" } else { "否" },
-            if b.silent_banned { "是" } else { "否" },
-            if b.vision_disabled { "是" } else { "否" },
+            if exempt { "是" } else { "否" },
+            if b.banned && !exempt { "是" } else { "否" },
+            if b.silent_banned && !exempt {
+                "是"
+            } else {
+                "否"
+            },
+            if b.vision_disabled && !exempt {
+                "是"
+            } else {
+                "否"
+            },
             b.reputation.penalty_multiplier(),
             b.recent_messages.len()
         )

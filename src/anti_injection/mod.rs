@@ -34,6 +34,23 @@ pub(crate) use behavior::{
 pub(crate) use decision::{Action, DetectionResult, SecurityIssue};
 pub(crate) use memory_guard::{check_inner_output, check_memory_entry};
 
+/// 当前用户是否拥有免于自动限制的权限
+///
+/// 管理员（沿用 admin_qq 为 0 时所有人可管理的既有语义）、检测白名单用户
+/// 以及机器人自身都不应进入或保留自动限制；白名单仍会检测并记录违规，
+/// 但已经落盘的旧限制标记对这些人不生效。
+pub(crate) fn is_restriction_exempt(user_id: u64) -> bool {
+    let cfg = crate::config::get();
+    is_restriction_exempt_with(user_id, &cfg)
+}
+
+fn is_restriction_exempt_with(user_id: u64, cfg: &crate::config::Config) -> bool {
+    cfg.admin_qq == 0
+        || cfg.admin_qq == user_id
+        || (cfg.self_qq > 0 && cfg.self_qq == user_id)
+        || cfg.anti_injection.detection_whitelist.contains(&user_id)
+}
+
 // ── Public API ──
 
 /// 初始化防注入引擎
@@ -282,4 +299,30 @@ pub(crate) fn handle_admin_command(
         });
     }
     None
+}
+
+#[cfg(test)]
+mod restriction_exemption_tests {
+    use super::*;
+
+    #[test]
+    fn admin_self_and_detection_whitelist_are_exempt() {
+        let cfg = crate::config::Config {
+            admin_qq: 100,
+            self_qq: 200,
+            anti_injection: crate::config::AntiInjectionConfig {
+                detection_whitelist: vec![300],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        assert!(is_restriction_exempt_with(100, &cfg));
+        assert!(is_restriction_exempt_with(200, &cfg));
+        assert!(is_restriction_exempt_with(300, &cfg));
+        assert!(!is_restriction_exempt_with(400, &cfg));
+
+        let all_admin = crate::config::Config { admin_qq: 0, ..cfg };
+        assert!(is_restriction_exempt_with(400, &all_admin));
+    }
 }

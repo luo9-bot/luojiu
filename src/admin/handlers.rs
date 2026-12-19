@@ -253,6 +253,7 @@ pub(crate) fn handle_anti_injection(
                 let vision_disabled = crate::anti_injection::is_vision_disabled(user_id);
                 let banned = crate::anti_injection::is_banned(user_id);
                 let silent_banned = crate::anti_injection::is_silent_banned(user_id);
+                let exempt = crate::anti_injection::is_restriction_exempt(user_id);
                 let penalty = crate::anti_injection::get_penalty_multiplier(user_id);
 
                 return ok(serde_json::json!({
@@ -263,6 +264,7 @@ pub(crate) fn handle_anti_injection(
                     "vision_disabled": vision_disabled,
                     "banned": banned,
                     "silent_banned": silent_banned,
+                    "exempt": exempt,
                     "penalty_multiplier": penalty,
                 }));
             }
