@@ -704,7 +704,8 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
             "../../defaults/voice.prompt",
             PREV_VOICE_BEFORE_SPEAK_GATE,
             PREV_VOICE_BEFORE_BATCH_DECISION,
-            PREV_VOICE_BEFORE_HAND_FEEL
+            PREV_VOICE_BEFORE_HAND_FEEL,
+            PREV_VOICE_BEFORE_PLAN_COMPLETION
         ),
         tpl!(
             "task_progress",
@@ -760,6 +761,10 @@ const PREV_TASK_PROGRESS_BEFORE_SELF_LOOP_FIX: &str =
 /// 上一版内置 `voice.prompt`（"一批消息是一段话"之前）
 const PREV_VOICE_BEFORE_BATCH_DECISION: &str =
     include_str!("../../defaults/legacy/voice.pre-batch-decision.prompt");
+
+/// 上一版内置 voice.prompt（强化计划完成工具提示之前）
+const PREV_VOICE_BEFORE_PLAN_COMPLETION: &str =
+    include_str!("../../defaults/legacy/voice.pre-plan-completion.prompt");
 
 /// 上一版内置 `self_review.prompt`（补充纯文本回复审阅说明之前）
 const PREV_SELF_REVIEW_BEFORE_TEXT_COVERAGE: &str =

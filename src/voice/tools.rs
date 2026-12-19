@@ -310,6 +310,13 @@ fn execute_search(query: &str) -> ToolOutcome {
 ///
 /// 表达路径与回神路径共用同一套实现：她在聊天里勾一下、独处时回看今天
 /// 做了什么，落的是同一份数据、走同一段代码。
+/// finish_plan 的 done 缺省为 true：模型常常只传 id/note，不能把"完成"默认解释成"取消完成"。
+fn finish_plan_done(args: &serde_json::Value) -> bool {
+    args.get("done")
+        .and_then(crate::ai::parse_bool)
+        .unwrap_or(true)
+}
+
 pub(super) fn execute_plan_tool(name: &str, args: &serde_json::Value) -> Option<ToolOutcome> {
     match name {
         "check_plan" => Some(ToolOutcome::Continue(
@@ -360,10 +367,7 @@ pub(super) fn execute_plan_tool(name: &str, args: &serde_json::Value) -> Option<
         }
         "finish_plan" => {
             let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
-            let done = args
-                .get("done")
-                .and_then(crate::ai::parse_bool)
-                .unwrap_or(false);
+            let done = finish_plan_done(args);
             let note = args.get("note").and_then(|v| v.as_str()).unwrap_or("");
             Some(
                 match crate::schedule::set_status(id, Some(done), note, "") {
@@ -561,5 +565,30 @@ pub(super) fn execute_tool(
         _ => ToolOutcome::Continue(
             "未知工具，可用工具：query_memory、send_sticker、set_reminder、finish、plan_next、check_plan、add_plan、note_progress、finish_plan。".into(),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finish_plan_defaults_to_completed_when_done_omitted() {
+        assert!(finish_plan_done(&serde_json::json!({
+            "id": "d1",
+            "note": "做完了"
+        })));
+        assert!(finish_plan_done(&serde_json::json!({
+            "id": "d1",
+            "done": true
+        })));
+        assert!(!finish_plan_done(&serde_json::json!({
+            "id": "d1",
+            "done": false
+        })));
+        assert!(!finish_plan_done(&serde_json::json!({
+            "id": "d1",
+            "done": "false"
+        })));
     }
 }

@@ -354,6 +354,12 @@ fn build_wake_input(plan: &WakePlan) -> String {
         sections.push(format!("关于：{name}"));
     }
 
+    if let Some(open_plans) = crate::schedule::render_open_items(10) {
+        sections.push(format!(
+            "# 你手上还没做完的事\n{open_plans}\n（做完了或决定不做了，用 finish_plan 勾掉；开了个头就 note_progress 记一句）"
+        ));
+    }
+
     // 她想要的：回神时她看得见自己的愿望（不带 id——这里不是更新的时候）
     if let Some(wishes) = crate::mind::wish::context_block(false) {
         sections.push(wishes);

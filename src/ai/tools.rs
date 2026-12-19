@@ -144,16 +144,16 @@ pub(crate) fn finish_plan_tool() -> Tool {
         tool_type: "function".to_string(),
         function: FunctionDef {
             name: "finish_plan".to_string(),
-            description: "把计划里的一件事勾掉（做完了、或者决定不做了），也可以取消勾选。"
+            description: "当某条计划已经做完、或决定不做了时调用，把对应编号标记完成。默认就是完成；只有要取消勾选时才传 done=false。不要只在聊天里口头说做完了。"
                 .to_string(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
                     "id": {"type": "string", "description": "清单里那件事的编号，如 d1"},
-                    "done": {"type": "boolean", "description": "true 勾掉，false 取消勾选"},
+                    "done": {"type": "boolean", "description": "（可选）默认 true 勾掉；传 false 取消勾选"},
                     "note": {"type": "string", "description": "（可选）一句话，比如\"做完了\"\"这次先算了\""}
                 },
-                "required": ["id", "done"]
+                "required": ["id"]
             }),
         },
     }

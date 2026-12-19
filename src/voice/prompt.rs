@@ -152,7 +152,7 @@ pub(super) fn stream_user_content(new_perceptions: &str) -> String {
     // 判断（做没做完）由她做，id 消除"哪一件"的歧义。
     if let Some(plan) = plan_block(PLAN_IN_PROMPT_LINES) {
         sections.push(format!(
-            "# 你手上还没做完的事\n{plan}\n（做完了或决定不做了，用 finish_plan 勾掉；开了个头就 note_progress 记一句）"
+            "# 你手上还没做完的事\n{plan}\n（如果刚才的消息、你自己的行动或经历表明其中某件事已经做完或决定不做了，立刻调用 finish_plan 勾掉对应编号；有新进展就 note_progress；没有变化不要动）"
         ));
     }
 
