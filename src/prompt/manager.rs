@@ -1,6 +1,6 @@
 //! Prompt 管理器：从 .prompt 文件加载模板，支持 {placeholder} 替换
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 use tracing::{debug, warn};
@@ -84,7 +84,7 @@ impl PromptManager {
                 }
             }
         }
-        Self::ensure_defaults(&prompts_dir, &mut templates);
+        Self::ensure_defaults(&self.data_dir, &prompts_dir, &mut templates);
         let count = templates.len();
         *self.templates.write_recover() = templates;
         debug!(count, "prompt: reloaded");
@@ -173,48 +173,111 @@ impl PromptManager {
         Self::save_custom(name, builtin)
     }
 
-    /// 内置默认 prompt：文件不存在时写入；存在时判断能否随版本升级刷新
+    /// 内置默认 prompt 同步
     ///
-    /// 这里有一个容易踩的坑：plugin 更新只换二进制，数据目录里的
-    /// `*.prompt` 是上一版写下的旧文本。早先的实现只在文件**不存在**时
-    /// 写入，于是"发言守门"这类在默认 prompt 上的加固对已部署实例
-    /// 完全不生效——旧 prompt 会一直用下去。
+    /// 插件升级通常只替换编译产物，数据目录里的 *.prompt 不会自动变化，
+    /// 因此每次加载都要把新内置模板同步过去：
+    /// - 缺失的内置文件直接补齐
+    /// - 本地在上次同步后没改过 → 整体升级到当前内置版本
+    /// - 本地有修改 → 只把新版内置中干净的增删合并进来，冲突处保留本地
+    /// - 从内置清单消失且本地没改过的模板 → 清理
     ///
-    /// 现在分三种情况：
-    /// - 文件不存在 → 写入内置默认
-    /// - 文件内容与内置默认相同 → 无需处理
-    /// - 文件内容与内置默认不同，但等于**历史上某个内置版本** → 判定为
-    ///   "上一版自己写的、用户没动过"，安全升级到新版本
-    /// - 其它情况 → 判定为用户自定义，保持原样
-    fn ensure_defaults(dir: &std::path::Path, templates: &mut HashMap<String, String>) {
-        for (name, current, previous) in defaults() {
-            let path = dir.join(format!("{name}.prompt"));
-            let on_disk = std::fs::read_to_string(&path).ok();
+    /// 上次同步的内置版本记在 data_dir/prompt_sync.json，不依赖手工维护
+    /// 历史版本清单；老实例第一次运行时用 legacy 文本识别仍未改动的旧内置。
+    fn ensure_defaults(
+        data_dir: &std::path::Path,
+        dir: &std::path::Path,
+        templates: &mut HashMap<String, String>,
+    ) {
+        let manifest_path = data_dir.join("prompt_sync.json");
+        let mut baselines: HashMap<String, String> =
+            crate::util::load_at(&manifest_path, "prompt_sync");
+        let mut manifest_changed = false;
+        let mut builtin_names: HashSet<String> = HashSet::new();
 
-            match on_disk {
-                None => {
-                    if let Err(error) = crate::util::atomic_write(&path, current) {
-                        tracing::warn!(error = %error, "写盘失败");
-                    }
-                    templates.insert(name.to_string(), current.to_string());
+        for (name, current, previous) in defaults() {
+            builtin_names.insert(name.to_string());
+            let path = dir.join(format!("{name}.prompt"));
+            let Some(content) = std::fs::read_to_string(&path).ok() else {
+                if let Err(error) = crate::util::atomic_write(&path, current) {
+                    tracing::warn!(name, %error, "prompt: 写入缺失的内置模板失败");
                 }
-                Some(content) => {
-                    let decision = decide_default(&content, current, &previous);
-                    if decision.writes_file() {
-                        if let Err(error) = crate::util::atomic_write(&path, current) {
-                            tracing::warn!(error = %error, "写盘失败");
-                        }
-                        if decision == DefaultDecision::Upgrade {
-                            tracing::info!(name, "prompt: 内置模板已升级到当前版本");
-                        }
+                templates.insert(name.to_string(), current.to_string());
+                if baselines.get(name).map(String::as_str) != Some(current) {
+                    baselines.insert(name.to_string(), current.to_string());
+                    manifest_changed = true;
+                }
+                continue;
+            };
+
+            let decision = sync_existing(
+                &content,
+                baselines.get(name).map(String::as_str),
+                current,
+                &previous,
+            );
+            if decision.skipped > 0 {
+                tracing::warn!(
+                    name,
+                    skipped = decision.skipped,
+                    "prompt: 本地修改与新版内置模板冲突，冲突处保留本地内容"
+                );
+            }
+            if decision.write {
+                match crate::util::atomic_write(&path, &decision.content) {
+                    Ok(()) => {
+                        tracing::info!(
+                            name,
+                            applied = decision.applied,
+                            "prompt: 已同步内置模板更新"
+                        );
+                        templates.insert(name.to_string(), decision.content);
                     }
-                    let effective = match decision {
-                        DefaultDecision::KeepUser => content,
-                        _ => current.to_string(),
-                    };
-                    templates.insert(name.to_string(), effective);
+                    Err(error) => {
+                        tracing::warn!(name, %error, "prompt: 写入同步结果失败，保留磁盘原内容");
+                        templates.insert(name.to_string(), content);
+                        continue;
+                    }
+                }
+            } else {
+                templates.insert(name.to_string(), decision.content);
+            }
+            if baselines.get(name).map(String::as_str) != Some(decision.baseline.as_str()) {
+                baselines.insert(name.to_string(), decision.baseline);
+                manifest_changed = true;
+            }
+        }
+
+        let removed: Vec<String> = baselines
+            .keys()
+            .filter(|name| !builtin_names.contains(*name))
+            .cloned()
+            .collect();
+        for name in removed {
+            let base = baselines.remove(&name).unwrap_or_default();
+            let path = dir.join(format!("{name}.prompt"));
+            match std::fs::read_to_string(&path) {
+                Ok(content) if content_equivalent(&content, &base) => {
+                    match std::fs::remove_file(&path) {
+                        Ok(()) => {
+                            templates.remove(&name);
+                            tracing::info!(name, "prompt: 已移除不再内置的模板");
+                        }
+                        Err(error) => tracing::warn!(name, %error, "prompt: 移除旧模板失败"),
+                    }
+                }
+                Ok(_) => {
+                    tracing::debug!(name, "prompt: 模板已不再内置，但本地有修改，保留");
+                }
+                Err(_) => {
+                    templates.remove(&name);
                 }
             }
+            manifest_changed = true;
+        }
+
+        if manifest_changed {
+            crate::util::save_at(&manifest_path, "prompt_sync", &baselines);
         }
     }
 }
@@ -351,33 +414,239 @@ fn lcs_table(a: &[&str], b: &[&str]) -> Vec<Vec<usize>> {
     table
 }
 
-/// 数据目录里已有的模板该怎么处理
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DefaultDecision {
-    /// 与内置默认一致，无需处理
-    Current,
-    /// 是旧版内置文本、用户没改过 → 随版本升级
-    Upgrade,
-    /// 用户自定义 → 尊重，不覆盖
-    KeepUser,
+/// 忽略换行符差异后两段文本是否内容一致
+fn content_equivalent(left: &str, right: &str) -> bool {
+    left.lines().eq(right.lines())
 }
 
-impl DefaultDecision {
-    fn writes_file(self) -> bool {
-        self == Self::Upgrade
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MergeOutcome {
+    content: String,
+    applied: usize,
+    skipped: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SyncDecision {
+    content: String,
+    write: bool,
+    baseline: String,
+    applied: usize,
+    skipped: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Hunk {
+    base_start: usize,
+    base_end: usize,
+    new_lines: Vec<String>,
+}
+
+/// 计算 base → other 的行级差异块，连续的增删合并为同一个块
+fn diff_hunks(base: &[&str], other: &[&str]) -> Vec<Hunk> {
+    let lcs = lcs_table(base, other);
+    let mut hunks = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    let mut current: Option<(usize, Vec<String>)> = None;
+
+    while i < base.len() || j < other.len() {
+        if i < base.len() && j < other.len() && base[i] == other[j] {
+            if let Some((start, lines)) = current.take() {
+                hunks.push(Hunk {
+                    base_start: start,
+                    base_end: i,
+                    new_lines: lines,
+                });
+            }
+            i += 1;
+            j += 1;
+        } else {
+            let (_, lines) = current.get_or_insert_with(|| (i, Vec::new()));
+            if j < other.len() && (i == base.len() || lcs[i][j + 1] >= lcs[i + 1][j]) {
+                lines.push(other[j].to_string());
+                j += 1;
+            } else {
+                i += 1;
+            }
+        }
+    }
+    if let Some((start, lines)) = current {
+        hunks.push(Hunk {
+            base_start: start,
+            base_end: i,
+            new_lines: lines,
+        });
+    }
+    hunks
+}
+
+/// 找出 base 每行在 local 中的对应行号；被本地删改的行映射为 None
+fn base_alignment(base: &[&str], local: &[&str]) -> Vec<Option<usize>> {
+    let lcs = lcs_table(base, local);
+    let mut map = vec![None; base.len()];
+    let (mut i, mut j) = (0, 0);
+    while i < base.len() && j < local.len() {
+        if base[i] == local[j] {
+            map[i] = Some(j);
+            i += 1;
+            j += 1;
+        } else if lcs[i + 1][j] >= lcs[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    map
+}
+
+/// 把内置模板从 base 到 builtin 的变化合并进本地模板
+///
+/// 只替换本地没改过的整段（或干净的增删）：某个差异块只要碰到本地修改
+/// 就整块跳过，本地内容原样保留，绝不写入冲突标记。
+fn merge_builtin_changes(local: &str, base: &str, builtin: &str) -> MergeOutcome {
+    let base_lines: Vec<&str> = base.lines().collect();
+    let builtin_lines: Vec<&str> = builtin.lines().collect();
+    let local_lines: Vec<&str> = local.lines().collect();
+    if base_lines.len() > 2000 || builtin_lines.len() > 2000 || local_lines.len() > 2000 {
+        return MergeOutcome {
+            content: local.to_string(),
+            applied: 0,
+            skipped: 1,
+        };
+    }
+    let base_to_local = base_alignment(&base_lines, &local_lines);
+    let hunks = diff_hunks(&base_lines, &builtin_lines);
+    let mut lines: Vec<String> = local_lines.iter().map(|line| (*line).to_string()).collect();
+    let original_local_len = lines.len();
+    let mut applied = 0usize;
+    let mut skipped = 0usize;
+
+    for hunk in hunks.into_iter().rev() {
+        if hunk.base_start == hunk.base_end {
+            let p = hunk.base_start;
+            let position = if base_lines.is_empty() {
+                (original_local_len == 0).then_some(0usize)
+            } else if p == 0 {
+                (base_to_local[0] == Some(0)).then_some(0usize)
+            } else if p == base_lines.len() {
+                (original_local_len > 0 && base_to_local[p - 1] == Some(original_local_len - 1))
+                    .then_some(lines.len())
+            } else {
+                match (base_to_local[p - 1], base_to_local[p]) {
+                    (Some(left), Some(right)) if right == left + 1 => Some(right),
+                    _ => None,
+                }
+            };
+            match position {
+                Some(index) => {
+                    lines.splice(index..index, hunk.new_lines);
+                    applied += 1;
+                }
+                None => skipped += 1,
+            }
+            continue;
+        }
+
+        let Some(first) = base_to_local.get(hunk.base_start).copied().flatten() else {
+            skipped += 1;
+            continue;
+        };
+        let length = hunk.base_end - hunk.base_start;
+        let aligned = (0..length)
+            .all(|offset| base_to_local[hunk.base_start + offset] == Some(first + offset));
+        if !aligned || first + length > lines.len() {
+            skipped += 1;
+            continue;
+        }
+        lines.splice(first..first + length, hunk.new_lines);
+        applied += 1;
+    }
+
+    if applied == 0 {
+        return MergeOutcome {
+            content: local.to_string(),
+            applied,
+            skipped,
+        };
+    }
+    let eol = if local.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut content = lines.join(eol);
+    if local.ends_with('\n') {
+        content.push_str(eol);
+    }
+    MergeOutcome {
+        content,
+        applied,
+        skipped,
     }
 }
 
-/// 决定磁盘上的模板内容是否需要被内置默认替换
+/// 决定一个已有内置模板文件本轮同步要做什么
 ///
-/// 纯函数，便于对升级/保留两条路径分别做测试。
-fn decide_default(on_disk: &str, current: &str, previous: &[&str]) -> DefaultDecision {
-    if on_disk == current {
-        DefaultDecision::Current
-    } else if previous.contains(&on_disk) {
-        DefaultDecision::Upgrade
-    } else {
-        DefaultDecision::KeepUser
+/// 纯函数：不进行文件读写，便于覆盖升级、保留修改与三方合并各分支。
+fn sync_existing(
+    local: &str,
+    stored_baseline: Option<&str>,
+    current: &str,
+    previous: &[&str],
+) -> SyncDecision {
+    if content_equivalent(local, current) {
+        return SyncDecision {
+            content: local.to_string(),
+            write: false,
+            baseline: current.to_string(),
+            applied: 0,
+            skipped: 0,
+        };
+    }
+    let Some(base) = stored_baseline else {
+        if previous.iter().any(|old| content_equivalent(local, old)) {
+            return SyncDecision {
+                content: current.to_string(),
+                write: true,
+                baseline: current.to_string(),
+                applied: 1,
+                skipped: 0,
+            };
+        }
+        return SyncDecision {
+            content: local.to_string(),
+            write: false,
+            baseline: current.to_string(),
+            applied: 0,
+            skipped: 0,
+        };
+    };
+    if content_equivalent(local, base) {
+        return SyncDecision {
+            content: current.to_string(),
+            write: true,
+            baseline: current.to_string(),
+            applied: 1,
+            skipped: 0,
+        };
+    }
+    if content_equivalent(base, current) {
+        return SyncDecision {
+            content: local.to_string(),
+            write: false,
+            baseline: base.to_string(),
+            applied: 0,
+            skipped: 0,
+        };
+    }
+    let merged = merge_builtin_changes(local, base, current);
+    let write = !content_equivalent(&merged.content, local);
+    SyncDecision {
+        content: if write {
+            merged.content
+        } else {
+            local.to_string()
+        },
+        write,
+        baseline: current.to_string(),
+        applied: merged.applied,
+        skipped: merged.skipped,
     }
 }
 
@@ -464,7 +733,11 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
             "reply_effect_judge",
             "../../defaults/reply_effect_judge.prompt"
         ),
-        tpl!("self_review", "../../defaults/self_review.prompt"),
+        tpl!(
+            "self_review",
+            "../../defaults/self_review.prompt",
+            PREV_SELF_REVIEW_BEFORE_TEXT_COVERAGE
+        ),
     ]
 }
 
@@ -487,50 +760,170 @@ const PREV_TASK_PROGRESS_BEFORE_SELF_LOOP_FIX: &str =
 const PREV_VOICE_BEFORE_BATCH_DECISION: &str =
     include_str!("../../defaults/legacy/voice.pre-batch-decision.prompt");
 
+/// 上一版内置 `self_review.prompt`（补充纯文本回复审阅说明之前）
+const PREV_SELF_REVIEW_BEFORE_TEXT_COVERAGE: &str =
+    include_str!("../../defaults/legacy/self_review.pre-text-coverage.prompt");
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const CURRENT: &str = "当前版本的内置模板";
-    const LEGACY: &str = "上一版的内置模板";
-
     #[test]
-    fn identical_content_needs_no_action() {
-        assert_eq!(
-            decide_default(CURRENT, CURRENT, &[LEGACY]),
-            DefaultDecision::Current
-        );
+    fn identical_content_needs_no_write() {
+        let decision = sync_existing("当前\n", Some("当前\n"), "当前\n", &[]);
+        assert!(!decision.write);
+        assert_eq!(decision.content, "当前\n");
+        assert_eq!(decision.baseline, "当前\n");
     }
 
     #[test]
-    fn untouched_legacy_default_is_upgraded() {
-        // 部署实例里是上一版写下的文件，用户没动过 → 应当升级，
-        // 否则默认 prompt 上的加固永远到不了线上
-        assert_eq!(
-            decide_default(LEGACY, CURRENT, &[LEGACY]),
-            DefaultDecision::Upgrade
-        );
-        assert!(DefaultDecision::Upgrade.writes_file());
+    fn untouched_prompt_is_upgraded() {
+        let decision = sync_existing("旧版\n", Some("旧版\n"), "新版\n", &[]);
+        assert!(decision.write);
+        assert_eq!(decision.content, "新版\n");
+        assert_eq!(decision.baseline, "新版\n");
     }
 
     #[test]
-    fn user_customized_template_is_never_overwritten() {
-        let mine = "我自己改过的模板，跟你内置的都不一样";
-        assert_eq!(
-            decide_default(mine, CURRENT, &[LEGACY]),
-            DefaultDecision::KeepUser
-        );
-        assert!(!DefaultDecision::KeepUser.writes_file());
+    fn first_sync_upgrades_untouched_legacy_without_baseline() {
+        let decision = sync_existing("旧版\n", None, "新版\n", &["旧版\n"]);
+        assert!(decision.write);
+        assert_eq!(decision.content, "新版\n");
+        assert_eq!(decision.baseline, "新版\n");
     }
 
     #[test]
-    fn history_is_honoured_across_multiple_versions() {
-        let older = "更早的一版";
-        assert_eq!(
-            decide_default(older, CURRENT, &[LEGACY, older]),
-            DefaultDecision::Upgrade,
-            "任意历史版本都应被识别为可升级"
+    fn first_sync_preserves_modified_prompt_without_baseline() {
+        let decision = sync_existing("我的修改\n", None, "新版\n", &["旧版\n"]);
+        assert!(!decision.write);
+        assert_eq!(decision.content, "我的修改\n");
+        assert_eq!(decision.baseline, "新版\n");
+    }
+
+    #[test]
+    fn locally_modified_prompt_is_kept_when_builtin_unchanged() {
+        let decision = sync_existing("我的修改\n", Some("旧版\n"), "旧版\n", &[]);
+        assert!(!decision.write);
+        assert_eq!(decision.content, "我的修改\n");
+        assert_eq!(decision.baseline, "旧版\n");
+    }
+
+    #[test]
+    fn line_ending_only_difference_is_treated_as_untouched() {
+        let decision = sync_existing("a\r\nb\r\n", Some("a\nb\n"), "new\n", &[]);
+        assert!(decision.write);
+        assert_eq!(decision.content, "new\n");
+    }
+
+    #[test]
+    fn local_edits_are_kept_while_clean_upstream_changes_are_merged() {
+        let decision = sync_existing(
+            "a\nLOCAL\nc\nd\n",
+            Some("a\nb\nc\nd\n"),
+            "a\nb\nc\nd\nnew\n",
+            &[],
         );
+        assert!(decision.write);
+        assert_eq!(decision.content, "a\nLOCAL\nc\nd\nnew\n");
+        assert_eq!(decision.applied, 1);
+        assert_eq!(decision.skipped, 0);
+        assert_eq!(decision.baseline, "a\nb\nc\nd\nnew\n");
+    }
+
+    #[test]
+    fn conflicting_local_edits_win_and_other_updates_apply() {
+        let decision = sync_existing(
+            "a\nLOCAL\nc\nd\n",
+            Some("a\nb\nc\nd\n"),
+            "a\nNEW\nc\nD\n",
+            &[],
+        );
+        assert!(decision.write);
+        assert_eq!(decision.content, "a\nLOCAL\nc\nD\n");
+        assert_eq!(decision.applied, 1);
+        assert_eq!(decision.skipped, 1);
+    }
+
+    #[test]
+    fn upstream_deletion_applies_to_untouched_region() {
+        let merged = merge_builtin_changes("a\nb\nc\ncustom\n", "a\nb\nc\n", "a\nc\n");
+        assert_eq!(merged.content, "a\nc\ncustom\n");
+        assert_eq!(merged.applied, 1);
+        assert_eq!(merged.skipped, 0);
+    }
+
+    #[test]
+    fn upstream_append_is_skipped_when_local_appended_same_place() {
+        let merged = merge_builtin_changes("a\nb\nmine\n", "a\nb\n", "a\nb\nplugin\n");
+        assert_eq!(merged.content, "a\nb\nmine\n");
+        assert_eq!(merged.applied, 0);
+        assert_eq!(merged.skipped, 1);
+    }
+
+    #[test]
+    fn local_inserted_section_survives_unrelated_upstream_change() {
+        let merged = merge_builtin_changes("a\nMY\nb\nc\n", "a\nb\nc\n", "a\nb\nC\n");
+        assert_eq!(merged.content, "a\nMY\nb\nC\n");
+        assert_eq!(merged.applied, 1);
+        assert_eq!(merged.skipped, 0);
+    }
+
+    #[test]
+    fn empty_local_file_does_not_panic_on_upstream_append() {
+        let merged = merge_builtin_changes("", "a\n", "a\nnew\n");
+        assert_eq!(merged.content, "");
+        assert_eq!(merged.applied, 0);
+        assert_eq!(merged.skipped, 1);
+    }
+
+    #[test]
+    fn ensure_defaults_syncs_missing_files_and_cleans_obsolete_untouched_prompt() {
+        let root = std::env::temp_dir().join(format!("ai_chat_prompt_sync_{}", std::process::id()));
+        if root.exists() {
+            let _ = std::fs::remove_dir_all(&root);
+        }
+        let prompts = root.join("prompts");
+        std::fs::create_dir_all(&prompts).expect("创建临时 prompt 目录");
+
+        let mut templates = std::collections::HashMap::new();
+        PromptManager::ensure_defaults(&root, &prompts, &mut templates);
+        for (name, current, _) in defaults() {
+            let path = prompts.join(format!("{name}.prompt"));
+            assert_eq!(
+                std::fs::read_to_string(&path).expect("读取已同步模板"),
+                current
+            );
+            assert_eq!(templates.get(name).map(String::as_str), Some(current));
+        }
+        let manifest_path = root.join("prompt_sync.json");
+        let mut manifest: std::collections::HashMap<String, String> =
+            crate::util::load_at(&manifest_path, "prompt_sync_test");
+        assert_eq!(manifest.len(), defaults().len());
+
+        let custom = "本地改过的 voice 模板\n";
+        std::fs::write(prompts.join("voice.prompt"), custom).expect("写入本地修改");
+        let mut templates_after_custom = std::collections::HashMap::new();
+        PromptManager::ensure_defaults(&root, &prompts, &mut templates_after_custom);
+        assert_eq!(
+            std::fs::read_to_string(prompts.join("voice.prompt")).expect("读取本地修改"),
+            custom
+        );
+        assert_eq!(
+            templates_after_custom.get("voice").map(String::as_str),
+            Some(custom)
+        );
+
+        std::fs::write(prompts.join("obsolete.prompt"), "旧内置\n").expect("写入旧模板");
+        manifest.insert("obsolete".to_string(), "旧内置\n".to_string());
+        crate::util::save_at(&manifest_path, "prompt_sync_test", &manifest);
+        let mut templates_after_cleanup = std::collections::HashMap::new();
+        PromptManager::ensure_defaults(&root, &prompts, &mut templates_after_cleanup);
+        assert!(!prompts.join("obsolete.prompt").exists());
+        let cleaned: std::collections::HashMap<String, String> =
+            crate::util::load_at(&manifest_path, "prompt_sync_test");
+        assert!(!cleaned.contains_key("obsolete"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
