@@ -17,6 +17,7 @@ fn schema_contains_every_expected_table() {
         "working_memory",
         "api_usage",
         "api_usage_total",
+        "api_usage_daily",
         "cognitive_biases",
         "attention_state",
         "quota_segment",

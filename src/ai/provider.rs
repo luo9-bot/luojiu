@@ -1,18 +1,34 @@
-use super::types::{ChatMessage, ChatRequest, ChatResponse, Tool};
+use super::types::{ChatMessage, ChatRequest, ChatResponse, ContentPart, MessageContent, Tool};
 use crate::config;
 use tracing::debug;
 
+/// 判断一次请求消息里是否带图
+fn messages_have_image(messages: &[ChatMessage]) -> bool {
+    messages.iter().any(|message| {
+        matches!(
+            &message.content,
+            Some(MessageContent::Parts(parts))
+                if parts
+                    .iter()
+                    .any(|part| matches!(part, ContentPart::ImageUrl { .. }))
+        )
+    })
+}
+
 /// 记录 token 用量
-pub(crate) fn track_usage(body: &ChatResponse, prompt_name: &str, model: &str) {
+pub(crate) fn track_usage(body: &ChatResponse, prompt_name: &str, model: &str, has_image: bool) {
     if let Some(ref u) = body.usage {
         crate::tracking::record_call(
             prompt_name,
             model,
-            u.prompt_tokens,
-            u.completion_tokens,
-            u.total_tokens,
-            u.prompt_cache_hit_tokens,
-            u.prompt_cache_miss_tokens,
+            crate::tracking::CallUsage {
+                prompt_tokens: u.prompt_tokens,
+                completion_tokens: u.completion_tokens,
+                total_tokens: u.total_tokens,
+                cache_hit: u.prompt_cache_hit_tokens,
+                cache_miss: u.prompt_cache_miss_tokens,
+                has_image,
+            },
         );
     }
 }
@@ -192,7 +208,12 @@ pub(crate) fn rendered_core_rules() -> String {
 /// 需要检查 `tool_calls` 的调用直接用 `client::chat_completion`。
 fn completion_text(req: &ChatRequest, prompt_name: &str) -> Result<String, String> {
     let body = crate::ai::client::chat_completion(req).map_err(|e| e.to_string())?;
-    track_usage(&body, prompt_name, &req.model);
+    track_usage(
+        &body,
+        prompt_name,
+        &req.model,
+        messages_have_image(&req.messages),
+    );
 
     let mut reply = body
         .choices
@@ -365,7 +386,7 @@ pub(crate) fn analyze_with_tools(
             Err(error) => return Err(error.to_string()),
         };
         let prompt_name = tools_summary.first().copied().unwrap_or("analysis");
-        track_usage(&body, prompt_name, &cfg.model);
+        track_usage(&body, prompt_name, &cfg.model, false);
 
         let choice = body
             .choices

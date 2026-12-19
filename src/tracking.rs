@@ -8,27 +8,33 @@
 //! 累计与明细刻意分表：明细会被裁剪到 10,000 条，而"一共花了多少 token"
 //! 不该因此缩水。
 
+use std::collections::HashMap;
+
 use crate::db::ApiUsage;
 
+/// 一次调用的用量明细
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CallUsage {
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+    pub total_tokens: u32,
+    pub cache_hit: u32,
+    pub cache_miss: u32,
+    pub has_image: bool,
+}
+
 /// 记录一次调用
-pub(crate) fn record_call(
-    prompt_name: &str,
-    model: &str,
-    prompt_tokens: u32,
-    completion_tokens: u32,
-    total_tokens: u32,
-    cache_hit: u32,
-    cache_miss: u32,
-) {
+pub(crate) fn record_call(prompt_name: &str, model: &str, usage: CallUsage) {
     let usage = ApiUsage {
         ts: crate::util::now_secs() as i64,
         model: model.to_string(),
         prompt_name: prompt_name.to_string(),
-        prompt_tokens,
-        completion_tokens,
-        total_tokens,
-        cache_hit,
-        cache_miss,
+        prompt_tokens: usage.prompt_tokens,
+        completion_tokens: usage.completion_tokens,
+        total_tokens: usage.total_tokens,
+        cache_hit: usage.cache_hit,
+        cache_miss: usage.cache_miss,
+        has_image: usage.has_image,
     };
     if let Err(error) = crate::db::db().record_api_usage(&usage, crate::db::API_USAGE_KEEP) {
         tracing::warn!(%error, "tracking: 用量写入失败");
@@ -50,6 +56,38 @@ pub(crate) fn summary() -> serde_json::Value {
     };
     let by_prompt = db.api_usage_by_prompt().unwrap_or_default();
     let recent = db.api_usage_recent(50).unwrap_or_default();
+    let image_totals = db.api_usage_image_totals().unwrap_or_default();
+    let by_model_rows = db.api_usage_by_model().unwrap_or_default();
+    let now = crate::util::now_secs();
+    let today = crate::util::day_index_cst(now);
+    let start_day = crate::util::ts_to_date_str(crate::util::cst_time_on_day(
+        today.saturating_sub(29),
+        0,
+        0,
+    ));
+    let mut daily_map: HashMap<String, crate::db::ApiUsageDay> = db
+        .api_usage_daily_since(&start_day)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| (row.day.clone(), row))
+        .collect();
+    let mut daily: Vec<serde_json::Value> = Vec::with_capacity(30);
+    for offset in (0..30).rev() {
+        let date = crate::util::ts_to_date_str(crate::util::cst_time_on_day(
+            today.saturating_sub(offset),
+            0,
+            0,
+        ));
+        let row = daily_map.remove(&date);
+        daily.push(serde_json::json!({
+            "date": date,
+            "calls": row.as_ref().map(|row| row.calls).unwrap_or(0),
+            "prompt_tokens": row.as_ref().map(|row| row.prompt_tokens).unwrap_or(0),
+            "completion_tokens": row.as_ref().map(|row| row.completion_tokens).unwrap_or(0),
+            "total_tokens": row.as_ref().map(|row| row.total_tokens).unwrap_or(0),
+            "image_tokens": row.as_ref().map(|row| row.image_tokens).unwrap_or(0),
+        }));
+    }
 
     let prompts: Vec<serde_json::Value> = by_prompt
         .iter()
@@ -79,16 +117,53 @@ pub(crate) fn summary() -> serde_json::Value {
                 "total_tokens": row.total_tokens,
                 "cache_hit": row.cache_hit,
                 "cache_miss": row.cache_miss,
+                "has_image": row.has_image,
             })
         })
         .collect();
+
+    let by_model: Vec<serde_json::Value> = by_model_rows
+        .iter()
+        .map(|entry| {
+            serde_json::json!({
+                "model": entry.model,
+                "calls": entry.calls,
+                "prompt_tokens": entry.prompt_tokens,
+                "completion_tokens": entry.completion_tokens,
+                "total_tokens": entry.total_tokens,
+                "cache_hit": entry.cache_hit,
+                "cache_miss": entry.cache_miss,
+                "avg_total": entry.total_tokens.checked_div(entry.calls).unwrap_or(0),
+            })
+        })
+        .collect();
+
+    let total_tokens = totals.prompt_tokens + totals.completion_tokens;
+    let image_prompt = image_totals.prompt_tokens.min(totals.prompt_tokens);
+    let image_completion = image_totals.completion_tokens.min(totals.completion_tokens);
+    let image_calls = image_totals.calls.min(totals.calls);
+    let image_total = (image_prompt + image_completion).min(total_tokens);
+    let processing = serde_json::json!({
+        "image": {
+            "calls": image_calls,
+            "prompt_tokens": image_prompt,
+            "completion_tokens": image_completion,
+            "total_tokens": image_total,
+        },
+        "text": {
+            "calls": totals.calls.saturating_sub(image_calls),
+            "prompt_tokens": totals.prompt_tokens.saturating_sub(image_prompt),
+            "completion_tokens": totals.completion_tokens.saturating_sub(image_completion),
+            "total_tokens": total_tokens.saturating_sub(image_total),
+        },
+    });
 
     let cache_total = totals.cache_hit + totals.cache_miss;
     serde_json::json!({
         "total_calls": totals.calls,
         "total_prompt_tokens": totals.prompt_tokens,
         "total_completion_tokens": totals.completion_tokens,
-        "total_tokens": totals.prompt_tokens + totals.completion_tokens,
+        "total_tokens": total_tokens,
         "total_cache_hit": totals.cache_hit,
         "total_cache_miss": totals.cache_miss,
         "cache_hit_ratio": if cache_total > 0 {
@@ -97,6 +172,9 @@ pub(crate) fn summary() -> serde_json::Value {
             "0%".to_string()
         },
         "by_prompt": prompts,
+        "by_model": by_model,
+        "daily": daily,
+        "processing": processing,
         "recent": recent,
     })
 }
@@ -135,8 +213,30 @@ mod tests {
         let before_entry_calls = entry_calls(db);
         let before_entry_tokens = entry_tokens(db);
 
-        record_call(marker, "test-model", 10, 5, 15, 3, 7);
-        record_call(marker, "test-model", 20, 10, 30, 1, 9);
+        record_call(
+            marker,
+            "test-model",
+            CallUsage {
+                prompt_tokens: 10,
+                completion_tokens: 5,
+                total_tokens: 15,
+                cache_hit: 3,
+                cache_miss: 7,
+                has_image: true,
+            },
+        );
+        record_call(
+            marker,
+            "test-model",
+            CallUsage {
+                prompt_tokens: 20,
+                completion_tokens: 10,
+                total_tokens: 30,
+                cache_hit: 1,
+                cache_miss: 9,
+                has_image: false,
+            },
+        );
 
         let after = db.api_usage_totals().expect("累计");
         assert_eq!(after.calls, before.calls + 2, "累计调用数应 +2");
@@ -176,11 +276,18 @@ mod tests {
             "total_cache_miss",
             "cache_hit_ratio",
             "by_prompt",
+            "by_model",
+            "daily",
+            "processing",
             "recent",
         ] {
             assert!(summary.get(key).is_some(), "摘要缺少字段 {key}");
         }
         assert!(summary["by_prompt"].is_array());
+        assert!(summary["by_model"].is_array());
+        assert_eq!(summary["daily"].as_array().map(Vec::len), Some(30));
+        assert!(summary["processing"]["image"].is_object());
+        assert!(summary["processing"]["text"].is_object());
         assert!(summary["recent"].is_array());
     }
 }

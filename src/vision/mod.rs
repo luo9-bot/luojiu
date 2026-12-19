@@ -304,7 +304,12 @@ pub(crate) fn prepare_chat_images(sources: &[String]) -> Vec<String> {
 }
 
 /// 所有识图、表情包描述和表情包选择共用此调用路径。
-pub(crate) fn call_vlm(images: &[&str], prompt: &str, max_tokens: u32) -> Result<String, VlmError> {
+pub(crate) fn call_vlm(
+    images: &[&str],
+    prompt: &str,
+    max_tokens: u32,
+    prompt_name: &str,
+) -> Result<String, VlmError> {
     if !crate::extension::enabled("core.vision") {
         return Err(VlmError::Provider("视觉扩展已停用".into()));
     }
@@ -322,6 +327,7 @@ pub(crate) fn call_vlm(images: &[&str], prompt: &str, max_tokens: u32) -> Result
         &images,
         prompt,
         max_tokens,
+        prompt_name,
         &crate::ai::no_error_agent(),
     )
 }
@@ -352,6 +358,7 @@ fn send_vlm(
     images: &[String],
     prompt: &str,
     max_tokens: u32,
+    prompt_name: &str,
     agent: &ureq::Agent,
 ) -> Result<String, VlmError> {
     let url = endpoint(settings);
@@ -369,7 +376,48 @@ fn send_vlm(
             .unwrap_or("上游请求失败");
         return Err(VlmError::Provider(message.to_owned()));
     }
-    extract_vlm_value(&value).ok_or(VlmError::NoText)
+    let text = extract_vlm_value(&value).ok_or(VlmError::NoText)?;
+    track_vlm_usage(&value, prompt_name, &settings.model);
+    Ok(text)
+}
+
+/// 记录视觉 API 返回的用量（不同上游的 usage 字段名不完全相同）
+fn track_vlm_usage(value: &Value, prompt_name: &str, model: &str) {
+    let Some(usage) = value.get("usage") else {
+        return;
+    };
+    let to_u32 = |value: u64| value.min(u64::from(u32::MAX)) as u32;
+    let read = |key: &str| usage.get(key).and_then(Value::as_u64);
+    let prompt_tokens = read("prompt_tokens").or_else(|| read("input_tokens")).unwrap_or(0);
+    let completion_tokens = read("completion_tokens")
+        .or_else(|| read("output_tokens"))
+        .unwrap_or(0);
+    let total_tokens = read("total_tokens").unwrap_or(prompt_tokens.saturating_add(completion_tokens));
+    let cache_hit = read("prompt_cache_hit_tokens")
+        .or_else(|| {
+            usage
+                .get("input_tokens_details")
+                .and_then(|details| details.get("cached_tokens"))
+                .and_then(Value::as_u64)
+        })
+        .unwrap_or(0);
+    let cache_miss = read("prompt_cache_miss_tokens")
+        .unwrap_or_else(|| prompt_tokens.saturating_sub(cache_hit));
+    if prompt_tokens == 0 && completion_tokens == 0 && total_tokens == 0 {
+        return;
+    }
+    crate::tracking::record_call(
+        prompt_name,
+        model,
+        crate::tracking::CallUsage {
+            prompt_tokens: to_u32(prompt_tokens),
+            completion_tokens: to_u32(completion_tokens),
+            total_tokens: to_u32(total_tokens),
+            cache_hit: to_u32(cache_hit),
+            cache_miss: to_u32(cache_miss),
+            has_image: true,
+        },
+    );
 }
 
 fn extract_vlm_value(value: &Value) -> Option<String> {
@@ -433,6 +481,7 @@ pub(crate) fn recognize(image_url: &str) -> Option<String> {
         &[image_url],
         &crate::prompt::PromptManager::get().raw("vision_describe"),
         cfg.vision.max_tokens,
+        "vision_describe",
     ) {
         Ok(text) => Some(text),
         Err(error) => {

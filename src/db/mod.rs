@@ -180,6 +180,7 @@ pub(crate) struct ApiUsage {
     pub total_tokens: u32,
     pub cache_hit: u32,
     pub cache_miss: u32,
+    pub has_image: bool,
 }
 
 /// 终身累计（不受明细裁剪影响）
@@ -196,6 +197,29 @@ pub(crate) struct ApiUsageTotals {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ApiUsageByPrompt {
     pub prompt_name: String,
+    pub calls: u64,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub total_tokens: u64,
+    pub cache_hit: u64,
+    pub cache_miss: u64,
+}
+
+/// 某一天的用量聚合（东八区日期）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ApiUsageDay {
+    pub day: String,
+    pub calls: u64,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub total_tokens: u64,
+    pub image_tokens: u64,
+}
+
+/// 按模型分组的用量累计
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ApiUsageByModel {
+    pub model: String,
     pub calls: u64,
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
@@ -235,6 +259,7 @@ impl Db {
         conn.execute_batch(SCHEMA)?;
         // 已存在的库不会因 CREATE TABLE IF NOT EXISTS 长出新列，这里补齐
         reminder::migrate(&conn);
+        usage::migrate(&conn);
         // WAL：写不阻塞读，断电可恢复
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(|e| DbError::Open(e.to_string()))?;

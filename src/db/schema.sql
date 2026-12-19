@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS api_usage (
     completion_tokens INTEGER NOT NULL,
     total_tokens      INTEGER NOT NULL,
     cache_hit         INTEGER NOT NULL,
-    cache_miss        INTEGER NOT NULL
+    cache_miss        INTEGER NOT NULL,
+    has_image         INTEGER NOT NULL DEFAULT 0
 );
 
 -- 终身累计：与明细分开，因为明细会被裁剪而累计不会
@@ -62,6 +63,22 @@ CREATE TABLE IF NOT EXISTS api_usage_total (
     total_tokens      INTEGER NOT NULL DEFAULT 0,
     cache_hit         INTEGER NOT NULL DEFAULT 0,
     cache_miss        INTEGER NOT NULL DEFAULT 0
+);
+
+-- 按天 × 模型 × prompt × 是否带图聚合：每日消耗图与图片/文本拆分从这里读，
+-- 不依赖会被裁剪的明细表
+CREATE TABLE IF NOT EXISTS api_usage_daily (
+    day               TEXT    NOT NULL,
+    model             TEXT    NOT NULL,
+    prompt_name       TEXT    NOT NULL,
+    has_image         INTEGER NOT NULL DEFAULT 0,
+    calls             INTEGER NOT NULL DEFAULT 0,
+    prompt_tokens     INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens      INTEGER NOT NULL DEFAULT 0,
+    cache_hit         INTEGER NOT NULL DEFAULT 0,
+    cache_miss        INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, model, prompt_name, has_image)
 );
 
 -- 进程级单例状态：**每个子系统一行**。

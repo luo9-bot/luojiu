@@ -256,6 +256,7 @@ pub(crate) fn migrate_legacy_api_usage() -> Result<usize, DbError> {
                 total_tokens: record.total_tokens,
                 cache_hit: record.prompt_cache_hit,
                 cache_miss: record.prompt_cache_miss,
+                has_image: false,
             },
             API_USAGE_KEEP,
         )?;

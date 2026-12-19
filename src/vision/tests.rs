@@ -184,11 +184,11 @@ fn chat_and_responses_requests_work_over_http_and_return_provider_errors() {
         let agent = crate::util::agent(crate::util::AgentSpec::reading_error_body(5));
         let images = vec!["data:image/png;base64,abc".to_owned()];
         assert_eq!(
-            send_vlm(&settings, &images, "描述", 100, &agent).unwrap(),
+            send_vlm(&settings, &images, "描述", 100, "test_vision", &agent).unwrap(),
             "图片描述"
         );
         assert!(matches!(
-            send_vlm(&settings, &images, "描述", 100, &agent),
+            send_vlm(&settings, &images, "描述", 100, "test_vision", &agent),
             Err(VlmError::Provider(_))
         ));
         handler.join().unwrap();

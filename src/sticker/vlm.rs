@@ -46,7 +46,7 @@ pub(super) fn generate_description_with_vlm(path: &std::path::Path) -> (String, 
         "标签应精准且富有表现力。只返回标签，不要解释。"
     );
 
-    match call_vlm_with_image(path, prompt) {
+    match call_vlm_with_image(path, prompt, "sticker_describe") {
         Some(response) => {
             let emotions = parse_emotions(&response);
             let description = emotions.join(",");
@@ -102,7 +102,7 @@ pub(super) fn content_filtration(image_bytes: &[u8], format: &str) -> bool {
             .to_string()
     };
 
-    let result = call_vlm_with_image(&tmp_path, &prompt);
+    let result = call_vlm_with_image(&tmp_path, &prompt, "sticker_filter");
 
     match result {
         Some(response) => {
@@ -158,7 +158,7 @@ pub(super) fn select_with_vlm(image_paths: &[String], context: &str) -> Option<(
     );
 
     let image_url = crate::vision::image_data_url(&grid_bytes, cfg.vision.max_image_bytes).ok()?;
-    let result = match crate::vision::call_vlm(&[&image_url], &prompt, 256) {
+    let result = match crate::vision::call_vlm(&[&image_url], &prompt, 256, "sticker_select") {
         Ok(response) => Some(response),
         Err(error) => {
             debug!(%error, "sticker: VLM 选择调用失败");
@@ -321,14 +321,18 @@ fn draw_digit(canvas: &mut image::RgbImage, x: u32, y: u32, ch: char) {
     }
 }
 
-fn call_vlm_with_image(image_path: &std::path::Path, prompt: &str) -> Option<String> {
+fn call_vlm_with_image(
+    image_path: &std::path::Path,
+    prompt: &str,
+    prompt_name: &str,
+) -> Option<String> {
     let cfg = crate::config::get();
     if !cfg.vision.enabled() {
         return None;
     }
     let bytes = std::fs::read(image_path).ok()?;
     let image_url = crate::vision::image_data_url(&bytes, cfg.vision.max_image_bytes).ok()?;
-    match crate::vision::call_vlm(&[&image_url], prompt, cfg.vision.max_tokens) {
+    match crate::vision::call_vlm(&[&image_url], prompt, cfg.vision.max_tokens, prompt_name) {
         Ok(text) => Some(text),
         Err(error) => {
             debug!(%error, "sticker: VLM 描述调用失败");

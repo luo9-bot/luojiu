@@ -91,7 +91,7 @@ pub(crate) fn run_tool_loop(
                 return Utterance::failed(error);
             }
         };
-        track_usage(&body, "voice", &cfg.model);
+        track_usage(&body, "voice", &cfg.model, !images.is_empty());
 
         let Some(choice) = body.choices.into_iter().next() else {
             observe(TurnShape::UpstreamFailed, "empty_choices");

@@ -67,6 +67,34 @@ pub(crate) fn request_embedding(text: &str, agent: &ureq::Agent) -> Option<Vec<f
         }
     };
 
+    if let Some(usage) = parsed.get("usage") {
+        let prompt_tokens = usage
+            .get("prompt_tokens")
+            .or_else(|| usage.get("input_tokens"))
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0);
+        let total_tokens = usage
+            .get("total_tokens")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(prompt_tokens);
+        if total_tokens > 0 {
+            let prompt = prompt_tokens.min(u64::from(u32::MAX)) as u32;
+            let total = total_tokens.min(u64::from(u32::MAX)) as u32;
+            crate::tracking::record_call(
+                "embedding",
+                &cfg.embedding.model,
+                crate::tracking::CallUsage {
+                    prompt_tokens: prompt,
+                    completion_tokens: 0,
+                    total_tokens: total.max(prompt),
+                    cache_hit: 0,
+                    cache_miss: prompt,
+                    has_image: false,
+                },
+            );
+        }
+    }
+
     let embedding = match parsed
         .get("data")
         .and_then(|d| d.get("embedding"))
