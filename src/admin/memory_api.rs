@@ -1,6 +1,6 @@
 //! 记忆与工作记忆 API：记忆条目的读 / 增 / 删、工作记忆按群视图
 
-use tiny_http::{Method, Response};
+use super::http::{Method, Response};
 
 use super::{attach_headers, err, ok, parse_json};
 

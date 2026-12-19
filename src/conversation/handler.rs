@@ -725,7 +725,7 @@ fn finish_group_reply(group_id: u64, primary: u64, utterances: &[GroupUtterance]
         .map(|u| (u.user_id, u.text.clone()))
         .collect();
 
-    std::thread::spawn(move || {
+    crate::logging::spawn(move || {
         for (uid, msg) in batch {
             crate::personal_tasks::note_user_message(uid, gid, &msg);
             crate::personal_tasks::extract_from_conversation(uid, gid, &msg);

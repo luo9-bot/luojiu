@@ -18,17 +18,19 @@
 //! 代价是明确的：**没经过 spawn 包装的线程**（例如某个库自己起的线程）不会写进
 //! 插件日志文件，它的日志回落到宿主订阅——不丢，只是不在这里。新增线程请一律走 spawn。
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::thread::JoinHandle;
 
 use tracing::Dispatch;
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
+use crate::util::MutexExt;
+
 /// 插件唯一的订阅实例；OnceLock 保证文件 appender 只建一次
 static DISPATCH: OnceLock<Dispatch> = OnceLock::new();
 
-/// non_blocking writer 的 guard，必须与进程同寿
-static FILE_GUARD: OnceLock<tracing_appender::non_blocking::WorkerGuard> = OnceLock::new();
+/// non_blocking writer 的 guard；收尾时取出释放，让日志后台线程随插件一起结束。
+static FILE_GUARD: Mutex<Option<tracing_appender::non_blocking::WorkerGuard>> = Mutex::new(None);
 
 /// 本次运行实际生效的级别（log.enabled: false 时为 error）
 static LEVEL: OnceLock<String> = OnceLock::new();
@@ -46,7 +48,9 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
+    let token = crate::shutdown::register_thread();
     std::thread::spawn(move || {
+        let _token = token;
         init();
         task()
     })
@@ -58,10 +62,17 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
+    let token = crate::shutdown::register_thread();
     std::thread::Builder::new().name(name.to_string()).spawn(move || {
+        let _token = token;
         init();
         task()
     })
+}
+
+/// 插件收尾：所有工作线程结束后释放日志后台线程与文件缓冲。
+pub(crate) fn shutdown() {
+    drop(FILE_GUARD.lock_recover().take());
 }
 
 /// 本次运行的生效级别（供启动日志标注）
@@ -82,7 +93,7 @@ fn build() -> Dispatch {
     std::fs::create_dir_all(&log_dir).ok();
     let file_appender = tracing_appender::rolling::daily(&log_dir, "ai_chat.log");
     let (file_writer, guard) = tracing_appender::non_blocking(file_appender);
-    FILE_GUARD.set(guard).ok();
+    *FILE_GUARD.lock_recover() = Some(guard);
 
     // 从配置读取日志级别 (config.yaml 可能在 init 之前)
     let log_config = read_log_config(&log_dir);

@@ -140,7 +140,7 @@ fn spawn_refresh(source: String) -> bool {
     {
         return false;
     }
-    std::thread::spawn(move || refresh_worker(source));
+    crate::logging::spawn(move || refresh_worker(source));
     true
 }
 

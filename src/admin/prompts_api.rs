@@ -1,6 +1,6 @@
 //! Prompt / 人设管理 API：内置 prompt 列表、diff、合并、重置、保存
 
-use tiny_http::{Method, Response};
+use super::http::{Method, Response};
 
 use crate::config;
 

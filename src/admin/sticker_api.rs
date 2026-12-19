@@ -1,6 +1,6 @@
 //! 表情包管理 API：列表、封禁开关、图片文件服务
 
-use tiny_http::Response;
+use super::http::Response;
 
 use super::{attach_headers, err, ok};
 

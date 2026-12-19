@@ -141,7 +141,12 @@ pub(crate) fn chat_completion(req: &ChatRequest) -> Result<ChatResponse, LlmErro
                     return Err(error);
                 }
                 last_error = Some(error);
-                std::thread::sleep(backoff(attempt_index));
+                if !crate::shutdown::sleep(backoff(attempt_index)) {
+                    return Err(LlmError::Transport {
+                        retryable: false,
+                        source: "插件正在退出，取消模型请求重试".to_string(),
+                    });
+                }
             }
         }
     }

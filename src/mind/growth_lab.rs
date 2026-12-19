@@ -178,7 +178,7 @@ fn sender() -> Option<&'static SyncSender<Observation>> {
                         snapshot.status = "ready".to_string();
                     }
 
-                    while let Ok(observation) = rx.recv() {
+                    while let Some(observation) = crate::shutdown::recv(&rx) {
                         if let Err(error) = util::append_json(&path, &observation) {
                             let mut snapshot = summary_lock()
                                 .write_recover();

@@ -12,7 +12,6 @@
 use luo9_sdk::Bot;
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::thread;
 use std::time::Duration;
 use tracing::{info, warn};
 
@@ -110,8 +109,8 @@ pub(crate) fn send_with_typing(group_id: u64, user_id: u64, reply: &str, incomin
         if i == 0 {
             // 第一条消息前应用思考延迟
             let delay = timing.calculate_delay(text, incoming, cap);
-            if delay > 0 {
-                thread::sleep(Duration::from_millis(delay.min(cap)));
+            if delay > 0 && !crate::shutdown::sleep(Duration::from_millis(delay.min(cap))) {
+                return;
             }
         }
 
@@ -120,8 +119,8 @@ pub(crate) fn send_with_typing(group_id: u64, user_id: u64, reply: &str, incomin
         // 段间隔 = 打下一条消息所需的时间：真人要先把下一条打完才发出来
         if let Some(next) = parts.get(i + 1) {
             let delay_ms = timing.calculate_delay(next, "", cap).min(cap);
-            if delay_ms > 0 {
-                thread::sleep(Duration::from_millis(delay_ms));
+            if delay_ms > 0 && !crate::shutdown::sleep(Duration::from_millis(delay_ms)) {
+                return;
             }
         }
     }
@@ -145,7 +144,9 @@ fn send_msg_rhythmic(group_id: u64, user_id: u64, text: &str) {
         raw_send_msg(group_id, user_id, segment);
         if i < segments.len() - 1 {
             let delay_ms = 600 + fastrand::u64(0..1200);
-            thread::sleep(Duration::from_millis(delay_ms));
+            if !crate::shutdown::sleep(Duration::from_millis(delay_ms)) {
+                return;
+            }
         }
     }
 }

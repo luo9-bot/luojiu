@@ -1,5 +1,6 @@
 mod backup;
 mod commitments_api;
+mod http;
 mod config_api;
 mod emotion_api;
 mod handlers;
@@ -13,7 +14,7 @@ mod reminder_api;
 mod requests_api;
 mod ui;
 
-use tiny_http::{Header, Method, Request, Response, Server};
+use self::http::{Header, Method, Request, Response};
 use tracing::{info, warn};
 
 use crate::config;
@@ -30,7 +31,7 @@ fn attach_headers(
     headers: &[(&'static str, &'static str)],
 ) -> Response<std::io::Cursor<Vec<u8>>> {
     for (name, value) in headers {
-        match Header::from_bytes(*name, *value) {
+        match Header::from_bytes(name, value) {
             Ok(header) => response = response.with_header(header),
             Err(_) => warn!(name, value, "admin: 跳过非法响应头"),
         }
@@ -105,7 +106,7 @@ fn path_segments(path: &str) -> Vec<&str> {
 // ── 主路由 ─────────────────────────────────────────────────────
 
 fn route(request: &mut Request) -> Response<std::io::Cursor<Vec<u8>>> {
-    let method = request.method().clone();
+    let method = *request.method();
     let url = request.url().to_string();
 
     // CORS 预检
@@ -224,25 +225,54 @@ pub(crate) fn start_server() {
     let mut port = base_port;
     // 地址来自配置：管理后台能改配置、删数据，绑在哪由运维决定
     let bind = cfg.bind.clone();
-    let server = loop {
+    let listener = loop {
         let addr = format!("{}:{}", bind, port);
-        match Server::http(&addr) {
-            Ok(s) => break s,
-            Err(e) => {
-                if port < base_port + 5 {
-                    warn!(port, error = %e, "admin: port busy, trying next");
+        match std::net::TcpListener::bind(&addr) {
+            Ok(listener) => break listener,
+            Err(error) => {
+                if port < base_port.saturating_add(5) {
+                    warn!(port, %error, "admin: port busy, trying next");
                     port += 1;
                 } else {
-                    warn!(error = %e, "admin: failed to bind any port, giving up");
+                    warn!(%error, "admin: failed to bind any port, giving up");
                     return;
                 }
             }
         }
     };
+    if let Err(error) = listener.set_nonblocking(true) {
+        warn!(%error, "admin: 无法设置非阻塞监听，管理后台停止");
+        return;
+    }
     info!(port, "admin: server started at http://0.0.0.0:{}", port);
 
-    for mut request in server.incoming_requests() {
-        let response = route(&mut request);
-        request.respond(response).ok();
+    while crate::shutdown::is_running() {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                crate::logging::spawn(move || match http::read_request(stream) {
+                    Ok(Some(mut request)) => {
+                        let response = route(&mut request);
+                        if let Err(error) = request.respond(response) {
+                            warn!(%error, "admin: 写回响应失败");
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        if crate::shutdown::is_running() {
+                            warn!(%error, "admin: 读取请求失败");
+                        }
+                    }
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                crate::shutdown::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(error) => {
+                if crate::shutdown::is_running() {
+                    warn!(%error, "admin: 接收连接失败");
+                }
+                break;
+            }
+        }
     }
 }

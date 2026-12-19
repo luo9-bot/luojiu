@@ -3,7 +3,7 @@
 //! 从 `handlers.rs` 拆出：那一份文件曾经塞着 12 个领域，而这里是唯一一块
 //! 以 `crate::mind` 为唯一后端的路由。
 
-use tiny_http::{Method, Response};
+use super::http::{Method, Response};
 
 use super::{err, ok, parse_json};
 

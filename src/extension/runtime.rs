@@ -61,6 +61,9 @@ pub(crate) fn call(id: &str, payload: &serde_json::Value) -> Result<String, Stri
 
     let started = Instant::now();
     let result = loop {
+        if !crate::shutdown::is_running() {
+            break Err("插件正在退出".to_string());
+        }
         if started.elapsed() >= Duration::from_secs(20) {
             break Err("扩展响应超时".to_string());
         }

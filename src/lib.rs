@@ -53,6 +53,7 @@ pub(crate) mod runtime;
 pub(crate) mod schedule;
 #[cfg(feature = "plugin")]
 pub(crate) mod sender;
+pub(crate) mod shutdown;
 pub(crate) mod social_battery;
 pub(crate) mod state;
 pub(crate) mod sticker;
@@ -123,7 +124,7 @@ fn init_message_queue() {
     MESSAGE_QUEUE.set(MessageQueue { tx }).ok();
 
     crate::logging::spawn(move || {
-        while let Ok(task) = rx.recv() {
+        while let Some(task) = crate::shutdown::recv(&rx) {
             conversation::handler::process_group_batch(task.group_id, &task.user_msgs);
         }
     });
@@ -244,6 +245,20 @@ where
 
 // ── 插件入口 ────────────────────────────────────────────────────
 
+/// 收尾守卫：停止后台线程并等待它们全部退出。
+///
+/// 动态库卸载时只要还有线程执行插件代码就会崩溃，所以 `plugin_main` 返回前必须完成等待；
+/// 宿主会在调用 `plugin_exit` 后等待 `plugin_main` 线程结束。
+struct RuntimeShutdownGuard;
+
+impl Drop for RuntimeShutdownGuard {
+    fn drop(&mut self) {
+        crate::shutdown::request_stop();
+        crate::shutdown::wait_for_threads();
+        info!("plugin: 后台线程已全部停止");
+    }
+}
+
 #[cfg(feature = "plugin")]
 #[unsafe(no_mangle)]
 pub extern "C" fn plugin_main() {
@@ -251,12 +266,25 @@ pub extern "C" fn plugin_main() {
     logging::init();
     // 初始化与主循环整体兜住 panic：extern "C" 边界上的 panic 不是 unwind 而是 abort，
     // 一个插件的 bug 不该带走整个宿主进程。这里把它降级成一条 ERROR + 本线程结束。
-    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run_plugin)) {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run_plugin));
+    if let Err(payload) = outcome {
         error!(
             panic = %panic_message(payload.as_ref()),
             "plugin: 未捕获的 panic 已被拦截，插件停止，宿主进程继续"
         );
     }
+    // 工作线程都已结束，最后释放日志后台线程；此后不再写插件日志。
+    logging::shutdown();
+}
+
+/// 可选退出回调：宿主通知插件停止时调用。
+///
+/// 只发出停止信号并立即返回；等待后台线程与清理资源由 `plugin_main` 线程收尾，
+/// 避免耗时清理卡住宿主的卸载请求。
+#[cfg(feature = "plugin")]
+#[unsafe(no_mangle)]
+pub extern "C" fn plugin_exit() {
+    crate::shutdown::request_stop();
 }
 
 /// panic 载荷 → 可读消息（`&str` 与 `String` 两种载荷）
@@ -270,6 +298,7 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 
 /// 插件的初始化与 1ms 主循环（真正的工作体）
 fn run_plugin() {
+    let _runtime_shutdown = RuntimeShutdownGuard;
     config::init();
     // 私聊对话历史落在状态库里：启动后先把最近一段装回内存，聊天不因重启断片。
     conversation::history::restore(config::get().conversation.max_history);
@@ -394,9 +423,7 @@ fn run_plugin() {
 
     // 表情包维护线程（定期清理 + steal_emoji + do_replace）
     crate::logging::spawn(|| {
-        use std::time::Duration;
-        loop {
-            thread::sleep(Duration::from_secs(3600)); // 每小时执行
+        while crate::shutdown::sleep(Duration::from_secs(3600)) {
             sticker::maintenance();
             let cfg = crate::config::get();
             if cfg.sticker.steal_emoji {
@@ -435,6 +462,7 @@ fn run_plugin() {
                 "plugin: 消息总线订阅失败，业务能力不可用"
             );
             idle_loop();
+            return;
         }
     };
     let msg_topic = Bus::topic("luo9_message");
@@ -443,7 +471,7 @@ fn run_plugin() {
     let notice_topic = Bus::topic("luo9_notice");
     let request_topic = Bus::topic("luo9_request");
 
-    loop {
+    while crate::shutdown::is_running() {
         if let Some(json) = msg_topic.pop(msg_sub)
             && let Some(BusPayload::Message(msg)) = BusPayload::parse(&json)
         {
@@ -511,10 +539,9 @@ fn run_plugin() {
 /// 不 panic 是为了让"插件活着但能力不可用"成为一个**可观测状态**，
 /// 而不是一条 panic 之后的静默。心跳存在是为了让运维能看出
 /// "还在空转"与"已经死掉"的区别。
-fn idle_loop() -> ! {
+fn idle_loop() {
     warn!("plugin: 进入空转——消息总线不可用，业务能力全部关闭");
-    loop {
-        thread::sleep(Duration::from_secs(60));
+    while crate::shutdown::sleep(Duration::from_secs(60)) {
         warn!("plugin: 仍处于空转（消息总线不可用）");
     }
 }

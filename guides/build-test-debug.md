@@ -15,6 +15,10 @@
 - `docs/` 一律不提交；不要用 `git add -f` 绕过。
 - 不提交 `frontend/dist/`、`src/admin/ui.rs` 等构建产物（构建命令负责生成）。
 
+## 退出接口验收
+- 涉及线程或退出路径的改动：先 `cargo build`，由宿主加载 `target/debug/plugin_ai_chat.dll`，调用宿主 `NativeRuntime::request_exit()` 后再 `stop(Some(5s))`，确认 `exited=true` 且装卸载后插件 DLL 副本可以删除；管理后台 token 为空和启用两种情况都要覆盖。
+- 只用 `cargo test --lib` 通过不能证明退出路径正常：必须实际加载 DLL 调用 `plugin_exit`，否则残留线程（日志、监听、队列）在卸载时会让进程崩溃。
+
 ## 日志与排障
 - 日志目录 `data/plugin_ai_chat/logs/`，按天滚动；WebUI「系统 → 运行日志」可看最近文件与按模块筛选。
 - 主循环卡顿优先查：embedding、定时任务、AI 调用是否被放到后台线程；1ms tick 里不允许阻塞。

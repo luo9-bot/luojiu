@@ -5,7 +5,7 @@
 //!
 //! 行尾：LF（与本仓库 `src/` 一致）。
 
-use tiny_http::{Method, Response};
+use super::http::{Method, Response};
 use tracing::warn;
 
 use super::{err, ok};

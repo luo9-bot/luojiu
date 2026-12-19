@@ -6,7 +6,7 @@
 //! 只读的理由：答应什么、做没做完是**她自己的事**，运营能看但不替她决定；
 //! 需要推进时她在对话里自己用工具改，管理台不提供第二套写入口。
 
-use tiny_http::{Method, Response};
+use super::http::{Method, Response};
 
 use super::{err, ok};
 

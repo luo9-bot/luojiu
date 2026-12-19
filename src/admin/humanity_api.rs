@@ -3,7 +3,7 @@
 //! 从 `handlers.rs` 拆出：社交电量/昼夜节律/注意力/认知偏差是"她此刻的人性化状态"，
 //! 关系是"她与每个人的距离"，两块都只读，不写配置。
 
-use tiny_http::{Method, Response};
+use super::http::{Method, Response};
 use tracing::warn;
 
 use super::{err, ok};

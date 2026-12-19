@@ -15,7 +15,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use tiny_http::{Method, Response};
+use super::http::{Method, Response};
 
 use super::{err, ok};
 use crate::log_files::is_log_file_name;

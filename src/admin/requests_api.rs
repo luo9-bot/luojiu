@@ -3,7 +3,7 @@
 //! 只读列表 + 两个决定动作。台账里不返回 `flag`——那是 NapCat 的一次性凭据，
 //! 浏览器没有理由拿到它；决定由后端按 id 查回那条申请再调接口。
 
-use tiny_http::{Method, Response};
+use super::http::{Method, Response};
 
 use super::{err, ok};
 

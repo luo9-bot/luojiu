@@ -8,7 +8,7 @@
 //!
 //! 行尾：LF。
 
-use tiny_http::{Method, Response};
+use super::http::{Method, Response};
 use tracing::warn;
 
 use super::{err, ok};

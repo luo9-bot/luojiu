@@ -55,7 +55,7 @@ impl Ingest {
 }
 
 fn worker(rx: Receiver<String>, handle: fn(&str)) {
-    while let Ok(json) = rx.recv() {
+    while let Some(json) = crate::shutdown::recv(&rx) {
         handle(&json);
     }
 }
