@@ -447,7 +447,7 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
 
     // 阶段一：内心活动
     let phase1 = format!(
-        "{input}\n\n先把此刻心里真实的活动写下来（1~3 条，每行一条，第一人称，像真的在想）。如果完全没什么可想的，就只回「没什么」。"
+        "{input}\n\n先在心里想（这部分只是内心活动，不会发出去，对方看不到）：把此刻心里真实的活动写下来（1~3 条，每行一条，第一人称，像真的在想）。如果完全没什么可想的，就只回「没什么」。"
     );
     let inner_text = match crate::ai::chat(&system, "", &phase1) {
         Ok(text) => text,
@@ -489,7 +489,7 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
     let captured_wake: RefCell<Option<(u64, String)>> = RefCell::new(None);
 
     let decision_content = format!(
-        "{input}\n\n（刚才你心里想的是：{}）\n\n现在收尾这轮回神：有话就说（say），不想说就 finish（finish）。之后还想想想/做点什么，再调 plan_next 留个想起。手上有做完的事就用 finish_plan 勾掉。",
+        "{input}\n\n（刚才你心里想的是：{}。这些只是你的心理活动，不是发言内容；不要原样复述，也不要在发言里解释自己为什么想说。）\n\n现在像真人一样决定这一轮要不要真的发消息。这一轮必须调用工具：要发就调用 say，只放你真正想对对方说的那句自然的话（可以很短，比如「oi！」「在吗」「睡了吗」），不要写心理活动、分析、旁白或理由；不想说就调用 finish。不要直接输出文字。之后还想再想再调 plan_next 留个想起。手上有做完的事就用 finish_plan 勾掉。",
         if inner.is_empty() {
             "没什么特别的".to_string()
         } else {
@@ -595,23 +595,18 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
 
 /// 把回神阶段工具循环的产出解析成动作
 ///
-/// 模型可能调用 say 工具，也可能按「文本即发言」契约直接输出纯文本；
-/// 两种情况都是她要说的话，不能只认 say 工具而把纯文本当沉默丢掉。
+/// 回神是“先想、再决定说不说”的两阶段流程：决策阶段只认显式工具调用。
+/// 模型若直接输出纯文本，那更可能是内心活动/决策独白，不能当作发言发出去；
+/// 真正要发的内容必须来自 say 工具。沉默或没有 say 都按 Silent 处理。
 fn wake_action_from_decision(
     captured: Option<WakeAction>,
     decision: &Utterance,
     bot_name: &str,
 ) -> WakeAction {
-    let action = match captured {
-        Some(action) => action,
-        None => match decision {
-            Utterance::Say(text) => WakeAction::Speak {
-                text: text.clone(),
-                reply_to: None,
-            },
-            Utterance::Silent(_) => WakeAction::Silent,
-        },
-    };
+    if captured.is_none() && matches!(decision, Utterance::Say(_)) {
+        debug!("voice: 回神决策阶段直接输出纯文本，按想法处理，不发送");
+    }
+    let action = captured.unwrap_or(WakeAction::Silent);
     match action {
         WakeAction::Speak { text, reply_to } => {
             match guard_voice_reply(&text, bot_name, ALL_TOOL_NAMES) {
@@ -784,25 +779,29 @@ mod tests {
     }
 
     #[test]
-    fn wake_plain_text_is_a_speech_action() {
-        let action = wake_action_from_decision(
-            None,
-            &Utterance::Say("晚安，明天见".to_string()),
-            "洛玖",
-        );
-        match action {
-            WakeAction::Speak { text, reply_to } => {
-                assert_eq!(text, "晚安，明天见");
-                assert_eq!(reply_to, None);
-            }
-            WakeAction::Silent => panic!("回神纯文本发言必须被保留"),
-        }
+    fn wake_plain_text_is_not_sent_as_speech() {
+        assert!(matches!(
+            wake_action_from_decision(
+                None,
+                &Utterance::Say("今天你都没来找我".to_string()),
+                "洛玖"
+            ),
+            WakeAction::Silent
+        ));
     }
 
     #[test]
     fn wake_leaked_tool_text_is_treated_as_silence() {
+        let captured = Some(WakeAction::Speak {
+            text: "finish".to_string(),
+            reply_to: None,
+        });
         assert!(matches!(
-            wake_action_from_decision(None, &Utterance::Say("finish".to_string()), "洛玖"),
+            wake_action_from_decision(
+                captured,
+                &Utterance::Silent(SilenceCause::Chose),
+                "洛玖"
+            ),
             WakeAction::Silent
         ));
     }

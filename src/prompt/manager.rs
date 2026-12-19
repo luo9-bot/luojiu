@@ -736,7 +736,8 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
         tpl!(
             "self_review",
             "../../defaults/self_review.prompt",
-            PREV_SELF_REVIEW_BEFORE_TEXT_COVERAGE
+            PREV_SELF_REVIEW_BEFORE_TEXT_COVERAGE,
+            PREV_SELF_REVIEW_BEFORE_THOUGHT_LEAK
         ),
     ]
 }
@@ -763,6 +764,10 @@ const PREV_VOICE_BEFORE_BATCH_DECISION: &str =
 /// 上一版内置 `self_review.prompt`（补充纯文本回复审阅说明之前）
 const PREV_SELF_REVIEW_BEFORE_TEXT_COVERAGE: &str =
     include_str!("../../defaults/legacy/self_review.pre-text-coverage.prompt");
+
+/// 上一版内置 self_review.prompt（补充“内心活动不是发言”之前）
+const PREV_SELF_REVIEW_BEFORE_THOUGHT_LEAK: &str =
+    include_str!("../../defaults/legacy/self_review.pre-thought-leak.prompt");
 
 #[cfg(test)]
 mod tests {
