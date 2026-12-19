@@ -141,8 +141,10 @@ pub(crate) fn process_message(user_id: u64, message: &str) {
         extra_system.as_deref(),
     );
     if !matches!(&action, VoiceAction::Failed) {
+        capture_last_plan(0, user_id, user_id);
         crate::mind::recall::complete_turn(&recall_ids);
     } else {
+        let _ = voice::take_last_plan();
         crate::mind::recall::release_turn(&recall_ids);
     }
     match action {
@@ -152,7 +154,6 @@ pub(crate) fn process_message(user_id: u64, message: &str) {
                 crate::mind::StreamEvent::new(crate::mind::StreamKind::Acted, reply.clone())
                     .with_about(user_id),
             );
-            capture_last_plan(0, user_id, user_id);
             finish_private_reply(user_id, &ai_message, &reply);
         }
         VoiceAction::Silent => {
@@ -604,6 +605,11 @@ fn speak_and_deliver_group(
     }
 
     let action = voice::speak_group(group_id, utterances, focus, force_reply);
+    if !matches!(&action, VoiceAction::Failed) {
+        capture_last_plan(group_id, primary, primary);
+    } else {
+        let _ = voice::take_last_plan();
+    }
     match action {
         VoiceAction::Failed => crate::mind::recall::release_turn(&recall_ids),
         VoiceAction::Reply(reply) => {
@@ -628,7 +634,6 @@ fn speak_and_deliver_group(
                     crate::mind::StreamEvent::new(crate::mind::StreamKind::Acted, reply.clone())
                         .with_about(primary),
                 );
-                capture_last_plan(group_id, primary, primary);
                 if consume_quota_on_reply {
                     crate::quota::check_and_consume(group_id);
                 }

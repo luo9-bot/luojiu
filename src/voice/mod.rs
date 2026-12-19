@@ -441,6 +441,7 @@ pub(crate) fn speak_private(
 ///
 /// `allow_speak` 为 false（睡前整理）时只写内心，不安排 say 工具。
 pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
+    let cfg = config::get();
     let identity = crate::mind::self_model::identity_text();
     let system = build_system("", &identity);
 
@@ -481,7 +482,7 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
     let mut decision_tools: Vec<Tool> = vec![say_tool(), finish_tool(), plan_next_tool()];
     // 回神是她回看自己一天的时刻，也是她勾掉计划最自然的时机
     decision_tools.extend(plan_tools());
-    if config::get().humanity.foraging_enabled {
+    if cfg.humanity.foraging_enabled {
         decision_tools.push(catch_up_tool());
     }
     let captured_action: RefCell<Option<WakeAction>> = RefCell::new(None);
@@ -560,16 +561,21 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
         }
         },
     );
+    let raw_action = wake_action_from_decision(
+        captured_action.into_inner(),
+        &decision_result,
+        &cfg.bot_name,
+    );
     // 决策阶段上游故障且她什么都没留下 = 这次回神没有完成，不是她的沉默。
     // 判据从"是不是 Err"变成"沉默原因是不是上游故障"：前者只是约定，
     // 后者是类型保证的。
-    let api_failed = matches!(
-        decision_result.silence_cause(),
-        Some(SilenceCause::UpstreamFailed { .. })
-    ) && captured_action.borrow().is_none();
+    let api_failed = matches!(&raw_action, WakeAction::Silent)
+        && matches!(
+            decision_result.silence_cause(),
+            Some(SilenceCause::UpstreamFailed { .. })
+        );
 
-    let action = captured_action.into_inner().unwrap_or(WakeAction::Silent);
-    let action = match action {
+    let action = match raw_action {
         WakeAction::Speak { text, reply_to } => {
             match review::review_reply(&system, &history, &decision_content, &[], &text) {
                 review::Outcome::Reply(text) => WakeAction::Speak { text, reply_to },
@@ -584,6 +590,39 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
         action,
         wake: captured_wake.into_inner(),
         api_failed,
+    }
+}
+
+/// 把回神阶段工具循环的产出解析成动作
+///
+/// 模型可能调用 say 工具，也可能按「文本即发言」契约直接输出纯文本；
+/// 两种情况都是她要说的话，不能只认 say 工具而把纯文本当沉默丢掉。
+fn wake_action_from_decision(
+    captured: Option<WakeAction>,
+    decision: &Utterance,
+    bot_name: &str,
+) -> WakeAction {
+    let action = match captured {
+        Some(action) => action,
+        None => match decision {
+            Utterance::Say(text) => WakeAction::Speak {
+                text: text.clone(),
+                reply_to: None,
+            },
+            Utterance::Silent(_) => WakeAction::Silent,
+        },
+    };
+    match action {
+        WakeAction::Speak { text, reply_to } => {
+            match guard_voice_reply(&text, bot_name, ALL_TOOL_NAMES) {
+                Some(text) => WakeAction::Speak { text, reply_to },
+                None => {
+                    warn!(bot_name, "voice: 回神发言未通过出口守门，按沉默处理");
+                    WakeAction::Silent
+                }
+            }
+        }
+        WakeAction::Silent => WakeAction::Silent,
     }
 }
 
@@ -742,6 +781,49 @@ mod tests {
             guard_voice_reply("你突然发个finish 干什么", "洛玖", TOOLS),
             Some("你突然发个finish 干什么".to_string())
         );
+    }
+
+    #[test]
+    fn wake_plain_text_is_a_speech_action() {
+        let action = wake_action_from_decision(
+            None,
+            &Utterance::Say("晚安，明天见".to_string()),
+            "洛玖",
+        );
+        match action {
+            WakeAction::Speak { text, reply_to } => {
+                assert_eq!(text, "晚安，明天见");
+                assert_eq!(reply_to, None);
+            }
+            WakeAction::Silent => panic!("回神纯文本发言必须被保留"),
+        }
+    }
+
+    #[test]
+    fn wake_leaked_tool_text_is_treated_as_silence() {
+        assert!(matches!(
+            wake_action_from_decision(None, &Utterance::Say("finish".to_string()), "洛玖"),
+            WakeAction::Silent
+        ));
+    }
+
+    #[test]
+    fn wake_say_tool_overrides_silent_result() {
+        let captured = Some(WakeAction::Speak {
+            text: "在呢".to_string(),
+            reply_to: Some(42),
+        });
+        match wake_action_from_decision(
+            captured,
+            &Utterance::Silent(SilenceCause::Chose),
+            "洛玖",
+        ) {
+            WakeAction::Speak { text, reply_to } => {
+                assert_eq!(text, "在呢");
+                assert_eq!(reply_to, Some(42));
+            }
+            WakeAction::Silent => panic!("say 工具捕获的发言不应丢失"),
+        }
     }
 
     #[test]
