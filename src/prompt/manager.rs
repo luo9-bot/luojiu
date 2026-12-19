@@ -464,6 +464,7 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
             "reply_effect_judge",
             "../../defaults/reply_effect_judge.prompt"
         ),
+        tpl!("self_review", "../../defaults/self_review.prompt"),
     ]
 }
 

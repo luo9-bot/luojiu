@@ -41,7 +41,7 @@ fn observe(shape: TurnShape, detail: &str) {
 ///
 /// - `history`: 已有的对话轮次 (role, content)，role 为 "user"/"assistant"
 /// - `user_content`: 本轮用户内容（当前消息或群聊场景记录）
-/// - `images`: 本轮图片源（QQ URL / Base64 / 本地文件等），转成多模态分段直传模型
+/// - `images`: 本轮已准备好的图片 data URL，直接作为多模态分段直传模型
 /// - `on_tool`: 工具执行回调，返回 `Continue(结果)` 继续推理，`Abort` 立即沉默
 ///
 /// 返回 [`Utterance`]：要么是她要说的话，要么是一次**带原因**的沉默。
@@ -57,14 +57,12 @@ pub(crate) fn run_tool_loop(
 ) -> Utterance {
     let cfg = config::get();
 
-    // 图片源在进入循环前一次性整理成模型能直接读的 data URL；每轮复用
-    let images = crate::vision::prepare_chat_images(images);
     let mut messages: Vec<ChatMessage> = Vec::with_capacity(history.len() + 3);
     messages.push(ChatMessage::text("system", system_prompt));
     for (role, content) in history {
         messages.push(ChatMessage::text(role, content.clone()));
     }
-    messages.push(ChatMessage::user_with_images(user_content, &images));
+    messages.push(ChatMessage::user_with_images(user_content, images));
 
     // 泄漏守门用全局工具清单：模型可能把本次没提供给它的工具名
     // （回神阶段的 say/catch_up、睡前整理的 write_diary…）写成文字

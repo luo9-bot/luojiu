@@ -162,6 +162,7 @@ use tools::{
 
 pub(crate) mod digest;
 mod prompt;
+mod review;
 
 pub(super) use prompt::{PLAN_IN_TOOL_LINES, plan_block};
 use prompt::{build_system, display_name, group_history_block, scene_line, stream_user_content, style_block};
@@ -269,12 +270,13 @@ pub(crate) fn speak_group(
         .collect();
 
     let tools = voice_tools();
+    let images = crate::vision::prepare_chat_images(&turn_images);
 
     let result = run_tool_loop(
         &system,
         &[],
         &user_content,
-        &turn_images,
+        &images,
         &tools,
         cfg.conversation.voice_max_rounds,
         |name, args| execute_tool(name, args, group_id, primary, &involved, &transcript_tail),
@@ -284,7 +286,19 @@ pub(crate) fn speak_group(
     // 其余三类是故障（上游挂了 / 输出无效 / 轮次用尽）。
     match result {
         Utterance::Say(text) => match guard_voice_reply(&text, &cfg.bot_name, ALL_TOOL_NAMES) {
-            Some(reply) => VoiceAction::Reply(reply),
+            Some(reply) => match review::review_reply(
+                &system,
+                &[],
+                &user_content,
+                &images,
+                &reply,
+            ) {
+                review::Outcome::Reply(reply) => VoiceAction::Reply(reply),
+                review::Outcome::Silent => {
+                    debug!(group_id, "voice: 群聊回复被二次判定拦下");
+                    VoiceAction::Silent
+                }
+            },
             None => VoiceAction::Failed,
         },
         Utterance::Silent(cause) => {
@@ -381,12 +395,13 @@ pub(crate) fn speak_private(
         .collect();
 
     let tools = voice_tools();
+    let images = crate::vision::prepare_chat_images(&turn_images);
 
     let result = run_tool_loop(
         &system,
         history,
         &user_content,
-        &turn_images,
+        &images,
         &tools,
         cfg.conversation.voice_max_rounds,
         |name, args| execute_tool(name, args, 0, user_id, &[user_id], &transcript_tail),
@@ -394,7 +409,19 @@ pub(crate) fn speak_private(
 
     match result {
         Utterance::Say(text) => match guard_voice_reply(&text, &cfg.bot_name, ALL_TOOL_NAMES) {
-            Some(reply) => VoiceAction::Reply(reply),
+            Some(reply) => match review::review_reply(
+                &system,
+                history,
+                &user_content,
+                &images,
+                &reply,
+            ) {
+                review::Outcome::Reply(reply) => VoiceAction::Reply(reply),
+                review::Outcome::Silent => {
+                    debug!(user_id, "voice: 私聊回复被二次判定拦下");
+                    VoiceAction::Silent
+                }
+            },
             None => VoiceAction::Failed,
         },
         Utterance::Silent(cause) => {
@@ -541,9 +568,20 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
         Some(SilenceCause::UpstreamFailed { .. })
     ) && captured_action.borrow().is_none();
 
+    let action = captured_action.into_inner().unwrap_or(WakeAction::Silent);
+    let action = match action {
+        WakeAction::Speak { text, reply_to } => {
+            match review::review_reply(&system, &history, &decision_content, &[], &text) {
+                review::Outcome::Reply(text) => WakeAction::Speak { text, reply_to },
+                review::Outcome::Silent => WakeAction::Silent,
+            }
+        }
+        other => other,
+    };
+
     WakeTurn {
         inner,
-        action: captured_action.into_inner().unwrap_or(WakeAction::Silent),
+        action,
         wake: captured_wake.into_inner(),
         api_failed,
     }

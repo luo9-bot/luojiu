@@ -255,17 +255,12 @@ pub(crate) fn chat(
     Ok(reply)
 }
 
-/// 轻量级 AI 分析调用 (记忆提取、情绪分析等)
-///
-/// 使用更低的 max_tokens 和 temperature，快速返回结构化结果
-pub(crate) fn analyze(system_prompt: &str, user_content: &str) -> Result<String, String> {
+/// 用完整消息序列做一次轻量分析调用（可包含图片），返回文本
+pub(crate) fn analyze_messages(
+    messages: Vec<ChatMessage>,
+    prompt_name: &str,
+) -> Result<String, String> {
     let cfg = config::get();
-
-    let messages = vec![
-        ChatMessage::text("system", system_prompt),
-        ChatMessage::text("user", user_content),
-    ];
-
     let req = ChatRequest {
         model: cfg.model.clone(),
         messages,
@@ -278,8 +273,41 @@ pub(crate) fn analyze(system_prompt: &str, user_content: &str) -> Result<String,
         tool_choice: None,
         thinking: Some(serde_json::json!({"type": "disabled"})),
     };
+    completion_text(&req, prompt_name)
+}
 
-    completion_text(&req, "analyze")
+/// 轻量级 AI 分析调用 (记忆提取、情绪分析等)
+///
+/// 使用更低的 max_tokens 和 temperature，快速返回结构化结果
+pub(crate) fn analyze(system_prompt: &str, user_content: &str) -> Result<String, String> {
+    analyze_messages(
+        vec![
+            ChatMessage::text("system", system_prompt),
+            ChatMessage::text("user", user_content),
+        ],
+        "analyze",
+    )
+}
+
+/// 用完整消息序列做一次普通对话补全（不附工具），用于按审阅意见重写发言
+pub(crate) fn complete_messages(
+    messages: Vec<ChatMessage>,
+    prompt_name: &str,
+) -> Result<String, String> {
+    let cfg = config::get();
+    let req = ChatRequest {
+        model: cfg.model.clone(),
+        messages,
+        frequency_penalty: cfg.ai.frequency_penalty,
+        presence_penalty: cfg.ai.presence_penalty,
+        temperature: cfg.ai.temperature,
+        top_p: cfg.ai.top_p,
+        max_tokens: cfg.ai.max_tokens,
+        tools: None,
+        tool_choice: None,
+        thinking: Some(serde_json::json!({"type": "disabled"})),
+    };
+    completion_text(&req, prompt_name)
 }
 
 /// 带 Function Call 的分析调用
