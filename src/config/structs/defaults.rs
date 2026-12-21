@@ -31,6 +31,9 @@ pub(super) fn default_analysis_max_tokens() -> u32 {
 pub(super) fn default_analysis_temperature() -> f64 {
     0.3
 }
+pub(super) fn default_history_token_budget() -> usize {
+    3000
+}
 pub(super) fn default_max_history() -> usize {
     10
 }

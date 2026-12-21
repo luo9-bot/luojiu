@@ -188,11 +188,10 @@ pub(super) fn group_history_block(group_id: u64, current_count: usize) -> Option
     if previous.is_empty() {
         return None;
     }
-    let lines: Vec<String> = previous
+    let recent = &previous[previous.len().saturating_sub(10)..];
+    let budget = crate::config::get().conversation.history_token_budget;
+    let lines: Vec<String> = crate::conversation::budget::newest_within(recent, budget, |(_, c)| c)
         .iter()
-        .rev()
-        .take(10)
-        .rev()
         .map(|(role, content)| {
             if role == "assistant" {
                 format!("[你] {content}")

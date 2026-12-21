@@ -173,6 +173,9 @@ impl Default for AiConfig {
 pub(crate) struct ConversationConfig {
     #[serde(default = "default_max_history")]
     pub max_history: usize,
+    /// 随请求发送的历史上限（估算 token），超出部分从最旧处裁掉
+    #[serde(default = "default_history_token_budget")]
+    pub history_token_budget: usize,
     /// 聚合静默窗口 (毫秒)：一个对话流安静这么久，就算"这段话说完了"，
     /// 整批一起交给她看一次，而不是每条消息各回一句
     #[serde(default = "default_batch_timeout")]
@@ -208,6 +211,7 @@ impl Default for ConversationConfig {
     fn default() -> Self {
         Self {
             max_history: default_max_history(),
+            history_token_budget: default_history_token_budget(),
             batch_timeout_ms: default_batch_timeout(),
             batch_max_wait_ms: default_batch_max_wait(),
             max_typing_delay_ms: default_max_typing_delay(),
