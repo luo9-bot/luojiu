@@ -305,7 +305,10 @@ pub(crate) fn learn_from_messages(group_id: u64, messages: &[(u64, String)]) {
     if cleaned.is_empty() {
         return;
     }
-    append_pending(&mut *pending().lock_recover(), group_id, cleaned);
+    {
+        let mut guard = pending().lock_recover();
+        append_pending(&mut guard, group_id, cleaned);
+    }
 
     let ready = pending()
         .lock_recover()
