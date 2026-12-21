@@ -5,6 +5,8 @@
 
 ## 调用链
 - 所有模型请求统一走 `src/ai/client.rs::chat_completion`（重试、熔断、用量统计）。
+- 请求发出后的超时不重发；429/503 带 `Retry-After` 时 8 秒内原地等待，更久则熔断到点（上限 300 秒）。
+- `analyze` / `analyze_with_tools` 必须显式给 `ModelTier`：判断她说不说、说什么的用 `Main`，后台整理用 `Fast`。
 - `src/ai/provider.rs` 提供 `chat` / `analyze` / `analyze_with_tools` 等单轮调用；语音与回神走 `src/ai/tool_loop.rs::run_tool_loop`。
 - 当前轮图片通过 `ChatMessage::user_with_images` 变成 content parts；纯文本仍是字符串。
 
