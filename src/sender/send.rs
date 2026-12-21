@@ -53,11 +53,21 @@ fn lock_conversation(key: u64) -> MutexGuard<'static, ()> {
     }
 }
 
+/// 群消息的实际载荷：带引用时在前面接上引用段
+fn group_payload(text: &str, quote: Option<u64>) -> String {
+    match quote {
+        Some(message_id) => format!("[CQ:reply,id={message_id}]{text}"),
+        None => text.to_string(),
+    }
+}
+
 /// 底层发送：发送单条原始消息（不分割、无延迟）
-fn raw_send_msg(group_id: u64, user_id: u64, text: &str) {
+///
+/// `quote` 只对群消息生效；工作记忆里记的仍是她说的话本身。
+fn raw_send_msg(group_id: u64, user_id: u64, text: &str, quote: Option<u64>) {
     if group_id > 0 {
-        info!(group_id, user_id, content = text, "send: group msg");
-        let msg = crate::util::to_c_string(text);
+        info!(group_id, user_id, content = text, ?quote, "send: group msg");
+        let msg = crate::util::to_c_string(group_payload(text, quote));
         Bot::send_group_msg(group_id, msg);
         crate::working_memory::record_bot_reply(group_id, text);
     } else {
@@ -96,7 +106,13 @@ fn current_timing() -> ResponseTiming {
 /// 发送消息，带打字模拟延迟（阻塞当前线程）
 ///
 /// `incoming` 是这条回复在回应的原文——用来估算"读完对方的话"的时间。
-pub(crate) fn send_with_typing(group_id: u64, user_id: u64, reply: &str, incoming: &str) {
+pub(crate) fn send_with_typing(
+    group_id: u64,
+    user_id: u64,
+    reply: &str,
+    incoming: &str,
+    quote: Option<u64>,
+) {
     let _guard = lock_conversation(conversation_key(group_id, user_id));
     let cfg = config::get();
     let timing = current_timing();
@@ -114,7 +130,8 @@ pub(crate) fn send_with_typing(group_id: u64, user_id: u64, reply: &str, incomin
             }
         }
 
-        raw_send_msg(group_id, user_id, text);
+        // 只有第一条气泡带引用：一次回复引一次就够了
+        raw_send_msg(group_id, user_id, text, quote.filter(|_| i == 0));
 
         // 段间隔 = 打下一条消息所需的时间：真人要先把下一条打完才发出来
         if let Some(next) = parts.get(i + 1) {
@@ -131,7 +148,7 @@ pub(crate) fn send_msg(group_id: u64, user_id: u64, text: &str) {
     let normalized = normalize_segment_sep(text);
     let segments = split_segments(&normalized);
     for segment in &segments {
-        raw_send_msg(group_id, user_id, segment);
+        raw_send_msg(group_id, user_id, segment, None);
     }
 }
 
@@ -141,7 +158,7 @@ fn send_msg_rhythmic(group_id: u64, user_id: u64, text: &str) {
     let normalized = normalize_segment_sep(text);
     let segments = split_segments(&normalized);
     for (i, segment) in segments.iter().enumerate() {
-        raw_send_msg(group_id, user_id, segment);
+        raw_send_msg(group_id, user_id, segment, None);
         if i < segments.len() - 1 {
             let delay_ms = 600 + fastrand::u64(0..1200);
             if !crate::shutdown::sleep(Duration::from_millis(delay_ms)) {
@@ -160,6 +177,17 @@ fn send_msg_rhythmic(group_id: u64, user_id: u64, text: &str) {
 /// 独立线程。这样群聊的串行决策线程不会因为"她正在打字"而卡住，
 /// 后到的消息能立刻进入下一轮判断。返回 false 表示内容被安全系统拦截。
 pub(crate) fn safe_send(group_id: u64, user_id: u64, reply: &str, incoming: &str) -> bool {
+    safe_send_quoting(group_id, user_id, reply, incoming, None)
+}
+
+/// 同 [`safe_send`]，第一条气泡引用 `quote` 指向的群消息
+pub(crate) fn safe_send_quoting(
+    group_id: u64,
+    user_id: u64,
+    reply: &str,
+    incoming: &str,
+    quote: Option<u64>,
+) -> bool {
     let cleaned = clean_reply(reply);
     let cfg = config::get();
     let check = anti_injection::check_output(user_id, &cleaned, &cfg.anti_injection);
@@ -171,18 +199,24 @@ pub(crate) fn safe_send(group_id: u64, user_id: u64, reply: &str, incoming: &str
             "sender: AI 消息被安全系统拦截"
         );
         if let Some(sanitized) = check.sanitized {
-            spawn_typed_send(group_id, user_id, sanitized, incoming.to_string());
+            spawn_typed_send(group_id, user_id, sanitized, incoming.to_string(), None);
         }
         return false;
     }
-    spawn_typed_send(group_id, user_id, cleaned, incoming.to_string());
+    spawn_typed_send(group_id, user_id, cleaned, incoming.to_string(), quote);
     true
 }
 
 /// 在独立线程里按她的节奏把消息发出去
-fn spawn_typed_send(group_id: u64, user_id: u64, reply: String, incoming: String) {
+fn spawn_typed_send(
+    group_id: u64,
+    user_id: u64,
+    reply: String,
+    incoming: String,
+    quote: Option<u64>,
+) {
     crate::logging::spawn(move || {
-        send_with_typing(group_id, user_id, &reply, &incoming);
+        send_with_typing(group_id, user_id, &reply, &incoming, quote);
     });
 }
 
@@ -205,4 +239,15 @@ pub(crate) fn safe_send_quiet(group_id: u64, user_id: u64, reply: &str) -> bool 
     }
     crate::logging::spawn(move || send_msg_rhythmic(group_id, user_id, &cleaned));
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::group_payload;
+
+    #[test]
+    fn quote_is_prefixed_as_cq_segment() {
+        assert_eq!(group_payload("好呀", Some(42)), "[CQ:reply,id=42]好呀");
+        assert_eq!(group_payload("好呀", None), "好呀");
+    }
 }

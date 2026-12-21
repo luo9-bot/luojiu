@@ -176,6 +176,9 @@ pub(crate) struct ConversationConfig {
     /// 随请求发送的历史上限（估算 token），超出部分从最旧处裁掉
     #[serde(default = "default_history_token_budget")]
     pub history_token_budget: usize,
+    /// 她回的那句话后面隔了这么多条别人的消息时，回复带上引用；0 从不引用
+    #[serde(default = "default_quote_after_messages")]
+    pub quote_after_messages: u32,
     /// 聚合静默窗口 (毫秒)：一个对话流安静这么久，就算"这段话说完了"，
     /// 整批一起交给她看一次，而不是每条消息各回一句
     #[serde(default = "default_batch_timeout")]
@@ -212,6 +215,7 @@ impl Default for ConversationConfig {
         Self {
             max_history: default_max_history(),
             history_token_budget: default_history_token_budget(),
+            quote_after_messages: default_quote_after_messages(),
             batch_timeout_ms: default_batch_timeout(),
             batch_max_wait_ms: default_batch_max_wait(),
             max_typing_delay_ms: default_max_typing_delay(),

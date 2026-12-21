@@ -81,6 +81,15 @@ pub(crate) fn note_arrival(group_id: u64) {
     }
 }
 
+/// 本轮处理期间这个群新到的消息条数
+pub(crate) fn arrivals(group_id: u64) -> u32 {
+    pending_map()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&group_id).map(|state| state.new_messages))
+        .unwrap_or(0)
+}
+
 /// 她收尾（无论发没发）：清掉处理期状态
 pub(crate) fn end(group_id: u64) {
     if let Ok(mut map) = pending_map().lock() {
