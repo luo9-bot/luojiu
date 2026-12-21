@@ -123,22 +123,106 @@ pub(crate) fn get_identity_label(user_id: u64, group_id: u64) -> Option<String> 
     Some(format!("[{}]", parts.join("|")))
 }
 
-/// 从对话中自动提取用户事实
-///
-/// 使用 LLM 从用户消息和 bot 回复中提取稳定事实。
-pub(crate) fn extract_facts_from_conversation(user_id: u64, user_message: &str, bot_reply: &str) {
-    if user_id == 0 || user_message.is_empty() {
+/// 用户这句话有没有明确的自述称呼/名字，值得做一次核对
+pub(crate) fn should_check_self_introduction(message: &str) -> bool {
+    ["我叫", "我的名字", "叫我", "称呼我"]
+        .iter()
+        .any(|marker| message.contains(marker))
+}
+
+/// 自述称呼必须干净、限长，并且能在用户原话里找到证据
+fn parse_self_introduction(user_message: &str, ai_response: &str) -> Option<String> {
+    if !should_check_self_introduction(user_message) {
+        return None;
+    }
+    let json_str = crate::ai::extract_json(ai_response)?;
+    let parsed: serde_json::Value = serde_json::from_str(&json_str).ok()?;
+    let raw = parsed.get("name").and_then(|v| v.as_str())?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let cleaned = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let evidence = user_message
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.chars().count() > 16
+        || cleaned.chars().any(|ch| {
+            !(ch.is_alphanumeric() || ch.is_whitespace() || matches!(ch, '_' | '-' | '·'))
+        })
+        || !evidence.contains(&cleaned)
+    {
+        return None;
+    }
+    Some(cleaned)
+}
+
+/// 从用户明确的自述里学会怎么称呼TA：只在触发词出现时才问一次模型，
+/// 过去这里对每条回复都发一次请求却把结果丢掉。
+pub(crate) fn learn_self_introduction(user_id: u64, user_message: &str) {
+    if user_id == 0 || !should_check_self_introduction(user_message) {
         return;
     }
-
     let prompt = format!(
-        "从以下对话中提取关于用户的稳定事实（如姓名、兴趣、职业、习惯等）。\n\
-         只提取有明确证据的事实，不要推测。\n\n\
-         用户消息：{}\n\
-         Bot回复：{}\n\n\
-         如果没有可提取的事实，返回空。否则返回一行一个事实。",
-        user_message, bot_reply
+        "判断用户这句话里有没有明确说出自己的名字或希望你怎么称呼TA。\n\
+         只看用户原话，不推测，不要取别人的名字。\n\
+         如果有，只返回 JSON：{{\"name\":\"称呼\"}}；没有就返回 {{\"name\":\"\"}}。\n\
+         用户原话：{user_message}"
     );
+    let Ok(response) = crate::ai::analyze("", &prompt) else {
+        return;
+    };
+    let Some(name) = parse_self_introduction(user_message, &response) else {
+        return;
+    };
+    update_profile(user_id, |profile| {
+        profile.person_name = name.clone();
+    });
+    info!(user_id, name = %name, "person_info: 记下了对方自述的称呼");
+}
 
-    let _ = crate::ai::analyze("", &prompt);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_explicit_self_introductions_trigger_model_check() {
+        assert!(should_check_self_introduction("我叫小明"));
+        assert!(should_check_self_introduction("你好，我的名字是阿伟"));
+        assert!(should_check_self_introduction("你以后叫我豆豆吧"));
+        assert!(!should_check_self_introduction("他叫小明"));
+        assert!(!should_check_self_introduction("今天天气不错"));
+    }
+
+    #[test]
+    fn self_introduction_must_be_grounded_and_safe() {
+        assert_eq!(
+            parse_self_introduction("我叫小明", r#"{"name":"小明"}"#),
+            Some("小明".to_string())
+        );
+        assert_eq!(
+            parse_self_introduction("我叫小明", r#"{"name":"小红"}"#),
+            None,
+            "名字要在用户原话里有证据"
+        );
+        assert_eq!(
+            parse_self_introduction("今天天气不错", r#"{"name":"小明"}"#),
+            None,
+            "没有自述触发不写"
+        );
+        assert_eq!(
+            parse_self_introduction("我叫[CQ:at,qq=1]", r#"{"name":"[CQ:at,qq=1]"}"#),
+            None,
+            "标记与符号不能进入称呼"
+        );
+        let long = "名".repeat(30);
+        assert_eq!(
+            parse_self_introduction(
+                &format!("我叫{long}"),
+                &format!(r#"{{"name":"{long}"}}"#)
+            ),
+            None,
+            "过长的自述称呼不写"
+        );
+    }
 }

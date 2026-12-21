@@ -204,7 +204,7 @@ fn finish_private_reply(user_id: u64, user_message: &str, reply: &str) {
     crate::logging::spawn(move || {
         crate::personal_tasks::note_user_message(user_id, 0, &msg);
         crate::personal_tasks::extract_from_conversation(user_id, 0, &msg);
-        crate::person_info::extract_facts_from_conversation(user_id, &msg, &rep);
+        crate::person_info::learn_self_introduction(user_id, &msg);
         let history = read_shared_state(|s| s.get_history_clone(0, user_id));
         crate::memory::ai_extract(user_id, 0, &msg, &rep, &history);
         crate::memory::auto_summarize(user_id, 0, &history);
@@ -732,7 +732,7 @@ fn finish_group_reply(group_id: u64, primary: u64, utterances: &[GroupUtterance]
         for (uid, msg) in batch {
             crate::personal_tasks::note_user_message(uid, gid, &msg);
             crate::personal_tasks::extract_from_conversation(uid, gid, &msg);
-            crate::person_info::extract_facts_from_conversation(uid, &msg, &rep);
+            crate::person_info::learn_self_introduction(uid, &msg);
             let history = read_shared_state(|s| s.get_history_clone(gid, uid));
             crate::memory::ai_extract(uid, gid, &msg, &rep, &history);
             crate::memory::auto_summarize(uid, gid, &history);
