@@ -1,11 +1,15 @@
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
-use super::operations::add;
+use super::operations::{add, memory_content_passes, same_memory_content};
 use super::store::{Importance, MemoryEntry};
 
 pub(crate) fn auto_summarize(user_id: u64, group_id: u64, history: &[(String, String)]) {
     let threshold = crate::config::get().memory.auto_summarize_threshold;
     if history.len() < threshold {
+        return;
+    }
+    // 来源归属：至少要有两轮用户自己的话，不能只拿她自己的回复凑摘要
+    if history.iter().filter(|(role, _)| role == "user").count() < 2 {
         return;
     }
 
@@ -32,18 +36,26 @@ pub(crate) fn auto_summarize(user_id: u64, group_id: u64, history: &[(String, St
     match result {
         Ok(summary) => {
             let summary = summary.trim();
-            if !summary.is_empty() && summary.len() > 10 {
-                let content = format!("曾谈论: {}", summary);
-                super::ops_log::record(
-                    "auto_summarize",
-                    user_id,
-                    group_id,
-                    &content,
-                    "normal",
-                    "AI summarized conversation",
-                );
-                add(user_id, group_id, &content, Importance::Normal);
+            let chars = summary.chars().count();
+            if !(10..=240).contains(&chars) {
+                debug!(user_id, chars, "memory: 摘要长度不合适，丢弃");
+                return;
             }
+            if !memory_content_passes(summary) {
+                crate::mind::security::log_event(user_id, "memory_summary", "rejected", summary);
+                warn!(user_id, "memory: 摘要未通过记忆滤壳，拒绝写入");
+                return;
+            }
+            let content = format!("曾谈论: {}", summary);
+            super::ops_log::record(
+                "auto_summarize",
+                user_id,
+                group_id,
+                &content,
+                "normal",
+                "AI summarized conversation",
+            );
+            add(user_id, group_id, &content, Importance::Normal);
         }
         Err(_) => {
             let recent: Vec<&str> = history
@@ -195,6 +207,11 @@ pub(crate) fn ai_review_all() {
                         if old.is_empty() || new.is_empty() {
                             continue;
                         }
+                        if !memory_content_passes(new) {
+                            crate::mind::security::log_event(user_id, "memory_review", "rejected", new);
+                            warn!(user_id, "memory: 审查更新的内容未通过记忆滤壳，跳过");
+                            continue;
+                        }
                         let importance = match imp_str {
                             "permanent" => Importance::Permanent,
                             "important" => Importance::Important,
@@ -228,12 +245,17 @@ pub(crate) fn ai_review_all() {
                         if content.is_empty() {
                             continue;
                         }
+                        if !memory_content_passes(content) {
+                            crate::mind::security::log_event(user_id, "memory_review", "rejected", content);
+                            warn!(user_id, "memory: 审查新增的记忆未通过记忆滤壳，跳过");
+                            continue;
+                        }
                         let importance = match imp_str {
                             "permanent" => Importance::Permanent,
                             "important" => Importance::Important,
                             _ => Importance::Normal,
                         };
-                        if !memory.entries.iter().any(|e| e.content == content) {
+                        if !memory.entries.iter().any(|e| same_memory_content(&e.content, content)) {
                             super::ops_log::record(
                                 "review_add",
                                 user_id,

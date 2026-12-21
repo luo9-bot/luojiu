@@ -1,6 +1,6 @@
 use tracing::debug;
 
-use super::operations::{add, add_with_impact};
+use super::operations::{add, add_with_impact, memory_content_passes};
 use super::store::Importance;
 
 const KEYWORD_COOLDOWN_SECS: u64 = 600;
@@ -136,6 +136,11 @@ pub(crate) fn ai_extract(
                     if c.is_empty() {
                         continue;
                     }
+                    if !memory_content_passes(c) {
+                        crate::mind::security::log_event(user_id, "memory_extract", "rejected", c);
+                        debug!(user_id, "memory: AI 提取内容未通过记忆滤壳，丢弃");
+                        continue;
+                    }
                     let importance = match importance_str {
                         "permanent" => Importance::Permanent,
                         "important" => Importance::Important,
@@ -177,6 +182,10 @@ fn fallback_keyword(user_id: u64, group_id: u64, message: &str) {
             && !is_keyword_on_cooldown(user_id, "记住")
             && !is_contradictory(user_id, after)
         {
+            if !memory_content_passes(after) {
+                crate::mind::security::log_event(user_id, "memory_keyword", "rejected", after);
+                return;
+            }
             super::ops_log::record(
                 "keyword_extract",
                 user_id,
