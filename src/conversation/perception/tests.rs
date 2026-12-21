@@ -1,5 +1,14 @@
 use super::*;
 
+/// 不关心引用的既有用例走空查询（新签名在测试里由这两个本地助手承接）
+fn normalize(raw: &str, lookup: &dyn Fn(u64) -> Option<String>) -> String {
+    super::normalize(raw, lookup, &|_| None)
+}
+
+fn brief(raw: &str) -> String {
+    super::brief(raw, &|_| None)
+}
+
 fn lookup<'a>(pairs: &'a [(u64, &'a str)]) -> impl Fn(u64) -> Option<String> + 'a {
     move |qq| {
         pairs
@@ -273,4 +282,52 @@ fn cleaning_a_message_does_not_invent_an_identity() {
     );
     assert!(out.contains("@洛玖"), "{out}");
     assert!(out.contains("不认识"), "{out}");
+}
+
+#[test]
+fn a_quoted_message_shows_who_and_what_was_quoted() {
+    let names = [(1u64, "阿伟")];
+    let quotes = |id: u64| {
+        (id == 15).then(|| QuotedMessage {
+            sender: "阿伟".into(),
+            text: "今晚吃火锅吗".into(),
+        })
+    };
+    let out = super::normalize("[CQ:reply,id=15]好呀", &lookup(&names), &quotes);
+    assert_eq!(out, "[回复 阿伟：今晚吃火锅吗]好呀");
+}
+
+#[test]
+fn an_unknown_or_malformed_quote_keeps_the_reply_shape() {
+    let out = normalize("[CQ:reply,id=99]在哪", &|_| None);
+    assert_eq!(out, "[回复]在哪");
+    let malformed = normalize("[CQ:reply]在哪", &|_| None);
+    assert_eq!(malformed, "[回复]在哪");
+}
+
+#[test]
+fn quoted_text_is_collapsed_capped_and_cannot_break_the_placeholder() {
+    let long = format!("第一行\n[CQ:at,qq=1] {}", "很长".repeat(50));
+    let quotes = move |_: u64| {
+        Some(QuotedMessage {
+            sender: "阿伟".into(),
+            text: long.clone(),
+        })
+    };
+    let out = super::normalize("[CQ:reply,id=7]嗯", &|_| None, &quotes);
+    assert!(
+        out.contains("[回复 阿伟：第一行 ［CQ:at,qq=1］"),
+        "换行和方括号要规范化：{out}"
+    );
+    assert!(out.ends_with("]嗯"), "当前正文留在引用之后：{out}");
+    assert!(!out.contains('\n'), "引用里的换行要折掉：{out}");
+    assert!(
+        out.chars().count() <= 1 + 2 + 1 + QUOTE_SENDER_CHARS + 1 + QUOTE_TEXT_CHARS + 1 + 2,
+        "引用要限长：{out}"
+    );
+    assert_eq!(
+        without_placeholders("[回复 阿伟：哈哈]正文"),
+        "正文",
+        "整个引用占位算非正文，不能污染话题判定"
+    );
 }

@@ -40,6 +40,23 @@ fn record_security_outcome(
     }
 }
 
+/// 记忆/留档路径里的引用查询：说话人先用 QQ 号，不在主循环里查档案；
+/// 最终给模型的感知由 `observe` 用她认得的名字重新渲染。
+fn quote_lookup(group_id: u64) -> impl Fn(u64) -> Option<perception::QuotedMessage> {
+    move |id| {
+        let message = if group_id > 0 {
+            crate::recall::MessageRef::group(group_id, id)
+        } else {
+            crate::recall::MessageRef::private(id)
+        };
+        let (owner, text) = crate::recall::quoted(message)?;
+        Some(perception::QuotedMessage {
+            sender: format!("QQ{owner}"),
+            text,
+        })
+    }
+}
+
 pub(crate) fn handle_group_msg(
     group_id: u64,
     user_id: u64,
@@ -60,7 +77,16 @@ pub(crate) fn handle_group_msg(
     let self_qq = config::get().self_qq;
     if self_qq > 0 && user_id == self_qq {
         // 她自己发出去的话也是消息：同样按段转写，@ 只留号码
-        crate::working_memory::record_bot_reply(group_id, &perception::brief(trimmed));
+        let quoted = quote_lookup(group_id);
+        let perceived = perception::brief(trimmed, &quoted);
+        // 回显的她自己的消息也进最近消息台账：别人引用她刚说的话时找得到
+        crate::recall::note(
+            crate::recall::MessageRef::group(group_id, message_id),
+            user_id,
+            0,
+            &perceived,
+        );
+        crate::working_memory::record_bot_reply(group_id, &perceived);
         debug!(user_id, group_id, "self message recorded to working memory");
         return;
     }
@@ -189,7 +215,8 @@ pub(crate) fn handle_group_msg(
     // ── 记录用户交互 + 情绪分析 + 工作记忆 (无论是否回复) ──
     // 先按消息段转写成她读得懂的话：语音、文件、转发、卡片都留得下形状，
     // CQ 参数（file key、图片链接）不进工作记忆。
-    let perceived = perception::brief(trimmed);
+    let quoted = quote_lookup(group_id);
+    let perceived = perception::brief(trimmed, &quoted);
     crate::emotion::analyze_user_message(user_id, &perceived);
     let entry_id = crate::working_memory::record(group_id, user_id, &perceived, false);
 
@@ -225,11 +252,12 @@ pub(crate) fn handle_group_msg(
     // 点名即到：被叫到的那条不等聚合窗口，人会立刻抬头
     let cfg = config::get();
     let urgent = turn::addresses_bot(trimmed, cfg.self_qq, &cfg.bot_name);
-    // 登记到撤回台账：这条进了批次，哪天被撤回时要认得出是哪一条
+    // 登记到最近消息台账：这条进了批次，撤回时要认得出是哪一条，别人引用时也查得到原文
     crate::recall::note(
         crate::recall::MessageRef::group(group_id, message_id),
         user_id,
         entry_id,
+        &perceived,
     );
     batches(|b| b.append(group_id, user_id, message_id, trimmed, entry_id, urgent));
 }
@@ -250,7 +278,15 @@ pub(crate) fn handle_private_msg(
     // ── 自身消息处理：记录到工作记忆，但不触发回复 ──
     let self_qq = config::get().self_qq;
     if self_qq > 0 && user_id == self_qq {
-        crate::working_memory::record_bot_reply(0, trimmed);
+        let quoted = quote_lookup(0);
+        let perceived = perception::brief(trimmed, &quoted);
+        crate::recall::note(
+            crate::recall::MessageRef::private(message_id),
+            user_id,
+            0,
+            &perceived,
+        );
+        crate::working_memory::record_bot_reply(0, &perceived);
         debug!(user_id, "self message recorded to working memory");
         return;
     }
@@ -367,7 +403,14 @@ pub(crate) fn handle_private_msg(
 
         // 私聊不设"点名"：每句话都是对她说的，但仍然要凑成一批再看，
         // 否则对方连着打的三句会被拆成三轮、各回一句
-        crate::recall::note(crate::recall::MessageRef::private(message_id), user_id, 0);
+        let quoted = quote_lookup(0);
+        let perceived = perception::brief(trimmed, &quoted);
+        crate::recall::note(
+            crate::recall::MessageRef::private(message_id),
+            user_id,
+            0,
+            &perceived,
+        );
         batches(|b| b.append(0, user_id, message_id, trimmed, 0, false));
     }
 }

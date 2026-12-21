@@ -20,6 +20,10 @@
 //! - 主循环侧只有一个「取空队列」（一次 `Mutex` + 一次 `Vec` 搬空），删库在工作线程上做。
 //! - 摘不掉就摘不掉：消息号缺失（适配器没带）、或那条消息已经超过保留期，
 //!   都不伪造效果，也不报错。
+//!
+//! 同一份最近消息台账也供引用解析：每条进上下文的消息留下感知文本，别人用 QQ 引用
+//! 回复它时，感知层按 `(会话, 消息号)` 取回说话人与原文。撤回会同时删掉台账项，
+//! 已经被撤回的话不会从引用里漏出来。
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -84,12 +88,14 @@ impl Recalled {
 }
 
 /// 一条还没被撤回的消息在她上下文里落在哪
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Live {
     owner: u64,
     /// 工作记忆行 id；0 表示这条没进工作记忆（私聊）
     entry_id: u64,
     at: u64,
+    /// 进上下文时的感知文本（供引用解析；已不含 CQ 参数）
+    text: String,
 }
 
 /// 台账与待摘除队列
@@ -104,7 +110,7 @@ struct Ledger {
 
 impl Ledger {
     /// 记下一条刚进批次的消息；过期与上限在这里顺手做
-    fn note(&mut self, message: MessageRef, owner: u64, entry_id: u64, now: u64) {
+    fn note(&mut self, message: MessageRef, owner: u64, entry_id: u64, now: u64, text: &str) {
         if message.message_id == 0 {
             return;
         }
@@ -125,8 +131,18 @@ impl Ledger {
                 owner,
                 entry_id,
                 at: now,
+                text: text.to_string(),
             },
         );
+    }
+
+    /// 取回一条最近消息的说话人与感知文本；过期的不算
+    fn quoted(&self, message: MessageRef, now: u64) -> Option<(u64, String)> {
+        if message.message_id == 0 {
+            return None;
+        }
+        let item = self.live.get(&message)?;
+        (now.saturating_sub(item.at) < LIVE_TTL_SECS).then(|| (item.owner, item.text.clone()))
     }
 
     /// 认出一条被撤回的消息：退出台账并排队等主循环摘除
@@ -160,11 +176,20 @@ fn ledger() -> &'static Mutex<Ledger> {
     LEDGER.get_or_init(|| Mutex::new(Ledger::default()))
 }
 
-/// 记下一条刚进批次的消息（主循环线程）
-pub(crate) fn note(message: MessageRef, owner: u64, entry_id: u64) {
+/// 记下一条刚进批次的消息（主循环线程）；`text` 是她的感知文本，供后续引用解析
+pub(crate) fn note(message: MessageRef, owner: u64, entry_id: u64, text: &str) {
     ledger()
         .lock_recover()
-        .note(message, owner, entry_id, util::now_secs());
+        .note(message, owner, entry_id, util::now_secs(), text);
+}
+
+/// 取回一条最近消息的说话人与感知文本（供引用回复解析）
+///
+/// 只认同一会话里的消息号；过期、被撤回、消息号缺失的都不返回。
+pub(crate) fn quoted(message: MessageRef) -> Option<(u64, String)> {
+    ledger()
+        .lock_recover()
+        .quoted(message, util::now_secs())
 }
 
 /// 一条消息被撤回了（通知线程）：从她的上下文里摘掉它
@@ -206,7 +231,7 @@ mod tests {
     #[test]
     fn a_noted_message_is_recognised_once() {
         let mut ledger = Ledger::default();
-        ledger.note(MessageRef::group(20001, 7), 10_001, 42, 1_000);
+        ledger.note(MessageRef::group(20001, 7), 10_001, 42, 1_000, "被撤回的那句");
 
         let item = ledger.retract(MessageRef::group(20001, 7));
         assert_eq!(
@@ -228,19 +253,20 @@ mod tests {
     #[test]
     fn an_expired_or_anonymous_message_is_not_retractable() {
         let mut ledger = Ledger::default();
-        ledger.note(MessageRef::group(20001, 0), 10_001, 42, 1_000);
+        ledger.note(MessageRef::group(20001, 0), 10_001, 42, 1_000, "没有身份的消息");
         assert!(
             ledger.retract(MessageRef::group(20001, 0)).is_none(),
             "没有身份的消息不进台账"
         );
 
-        ledger.note(MessageRef::group(20001, 7), 10_001, 42, 1_000);
+        ledger.note(MessageRef::group(20001, 7), 10_001, 42, 1_000, "半小时前的那句");
         // 半小时之后又来了一条消息：过期清理在 note 里顺手做
         ledger.note(
             MessageRef::group(20001, 8),
             10_001,
             43,
             1_000 + LIVE_TTL_SECS + 1,
+            "新来的那条",
         );
         assert!(
             ledger.retract(MessageRef::group(20001, 7)).is_none(),
@@ -253,10 +279,44 @@ mod tests {
     }
 
     #[test]
+    fn a_recent_message_is_quotable_until_recalled_or_expired() {
+        let mut ledger = Ledger::default();
+        ledger.note(MessageRef::group(20001, 7), 10_001, 42, 1_000, "今晚吃火锅");
+        ledger.note(MessageRef::private(7), 10_002, 0, 1_000, "私聊里的话");
+        assert_eq!(
+            ledger.quoted(MessageRef::group(20001, 7), 1_100),
+            Some((10_001, "今晚吃火锅".to_string()))
+        );
+        assert!(
+            ledger.quoted(MessageRef::private(7), 1_100).is_some(),
+            "私聊同号各自独立"
+        );
+        assert!(
+            ledger.quoted(MessageRef::group(20002, 7), 1_100).is_none(),
+            "别的群查不到"
+        );
+        assert!(ledger.retract(MessageRef::group(20001, 7)).is_some());
+        assert!(
+            ledger.quoted(MessageRef::group(20001, 7), 1_100).is_none(),
+            "撤回后引用查不到"
+        );
+        assert!(
+            ledger
+                .quoted(MessageRef::private(7), 1_000 + LIVE_TTL_SECS)
+                .is_none(),
+            "过期后引用查不到"
+        );
+        assert!(
+            ledger.quoted(MessageRef::group(20001, 0), 1_000).is_none(),
+            "没有消息号的不进台账、也查不到"
+        );
+    }
+
+    #[test]
     fn a_retraction_matches_only_its_own_conversation() {
         let mut ledger = Ledger::default();
-        ledger.note(MessageRef::private(2), 10_001, 0, 1_000);
-        ledger.note(MessageRef::group(20001, 7), 10_001, 0, 1_000);
+        ledger.note(MessageRef::private(2), 10_001, 0, 1_000, "私聊里的话");
+        ledger.note(MessageRef::group(20001, 7), 10_001, 0, 1_000, "群里的话");
         assert!(ledger.retract(MessageRef::private(2)).is_some());
         assert!(ledger.retract(MessageRef::group(20001, 7)).is_some());
 

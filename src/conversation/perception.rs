@@ -27,6 +27,52 @@ use serde_json::Value;
 /// 避免几十条长消息把 prompt 撑爆。
 const MAX_PERCEIVED_CHARS: usize = 220;
 
+/// 引用里说话人最多展示的字符数
+const QUOTE_SENDER_CHARS: usize = 24;
+
+/// 引用里被引用正文最多展示的字符数
+const QUOTE_TEXT_CHARS: usize = 60;
+
+/// 被引用的那条消息：名字与正文已由调用方按当前会话解析好
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct QuotedMessage {
+    pub(crate) sender: String,
+    pub(crate) text: String,
+}
+
+/// 在调用方会话作用域里按消息号查被引用的消息
+pub(crate) type QuoteLookup<'a> = &'a dyn Fn(u64) -> Option<QuotedMessage>;
+
+/// 规范化引用里要展示的一段文本：折叠空白、换掉会打断占位符的方括号、限长
+fn quote_field(raw: &str, max: usize) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let bracketed = collapsed.replace('[', "［").replace(']', "］");
+    crate::util::truncate_with_ellipsis(&bracketed, max)
+}
+
+/// 引用段的渲染：认得被引用消息就带上说话人和原文，否则保留形状
+fn quoted_fact(id: u64, quotes: QuoteLookup<'_>) -> String {
+    let Some(quoted) = quotes(id) else {
+        return "[回复]".to_string();
+    };
+    let sender = quote_field(&quoted.sender, QUOTE_SENDER_CHARS);
+    let text = quote_field(&quoted.text, QUOTE_TEXT_CHARS);
+    if text.is_empty() {
+        "[回复]".to_string()
+    } else if sender.is_empty() {
+        format!("[回复：{text}]")
+    } else {
+        format!("[回复 {sender}：{text}]")
+    }
+}
+
+/// reply 段的 id 可能被适配器给成数字或字符串
+fn reply_message_id(value: &Value) -> Option<u64> {
+    value
+        .as_u64()
+        .or_else(|| value.as_str().and_then(|raw| raw.parse::<u64>().ok()))
+}
+
 /// 解码 QQ 富文本里常见的 HTML 实体
 ///
 /// 只处理会被转义进消息正文的那几个（方括号与 & 是 markdown 提及的定界符，
@@ -162,7 +208,11 @@ fn unwrap_markdown(text: &str) -> String {
 ///
 /// 未知段返回 `[类型名]`——NapCat 新增段类型时她至少知道那里有个东西，
 /// 而不是连同一条消息的其余部分一起看丢。
-fn segment_fact(segment: &Segment, lookup: &dyn Fn(u64) -> Option<String>) -> String {
+fn segment_fact(
+    segment: &Segment,
+    lookup: &dyn Fn(u64) -> Option<String>,
+    quotes: QuoteLookup<'_>,
+) -> String {
     match segment.kind.as_str() {
         "text" => {
             let text = segment
@@ -191,7 +241,12 @@ fn segment_fact(segment: &Segment, lookup: &dyn Fn(u64) -> Option<String>) -> St
         "forward" => "[聊天记录]".to_string(),
         "json" | "xml" => "[卡片]".to_string(),
         "face" | "mface" => "[表情]".to_string(),
-        "reply" => "[回复]".to_string(),
+        "reply" => segment
+            .data
+            .get("id")
+            .and_then(reply_message_id)
+            .map(|id| quoted_fact(id, quotes))
+            .unwrap_or_else(|| "[回复]".to_string()),
         "dice" => "[骰子]".to_string(),
         "rps" => "[猜拳]".to_string(),
         "poke" => "[戳一戳]".to_string(),
@@ -202,7 +257,7 @@ fn segment_fact(segment: &Segment, lookup: &dyn Fn(u64) -> Option<String>) -> St
                 .get("content")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            render_segments(&from_cq(content), lookup)
+            render_segments(&from_cq(content), lookup, quotes)
         }
         kind => format!("[{kind}]"),
     }
@@ -240,10 +295,14 @@ fn file_name_like(raw: &str) -> Option<String> {
 }
 
 /// 段清单 → 她读得懂的一段文本
-fn render_segments(segments: &[Segment], lookup: &dyn Fn(u64) -> Option<String>) -> String {
+fn render_segments(
+    segments: &[Segment],
+    lookup: &dyn Fn(u64) -> Option<String>,
+    quotes: QuoteLookup<'_>,
+) -> String {
     let mut out = String::new();
     for segment in segments {
-        out.push_str(&segment_fact(segment, lookup));
+        out.push_str(&segment_fact(segment, lookup, quotes));
     }
     out
 }
@@ -336,8 +395,12 @@ fn remove_markdown_links(text: &str) -> String {
 /// `lookup` 把 QQ 号翻成她认得的名字（`None` 表示她不认识这个人）。
 ///
 /// 群聊与私聊读同一份转写：一条消息里每种段都变成一句话，参数不外泄。
-pub(crate) fn normalize(raw: &str, lookup: &dyn Fn(u64) -> Option<String>) -> String {
-    perceive(raw, lookup)
+pub(crate) fn normalize(
+    raw: &str,
+    lookup: &dyn Fn(u64) -> Option<String>,
+    quotes: QuoteLookup<'_>,
+) -> String {
+    perceive(raw, lookup, quotes)
 }
 
 /// 存储与统计用的简述：不查人名档案，`@` 只留号码
@@ -346,14 +409,18 @@ pub(crate) fn normalize(raw: &str, lookup: &dyn Fn(u64) -> Option<String>) -> St
 /// 在 1ms 主循环里，查 `person_info` 是磁盘查询，不能在那一拍上做；所以把
 /// "认不出是谁"写成 `@QQ号`，而不是 `@QQ号（你不认识这个人）`——后者一旦
 /// 落进记忆，她认识了对方之后也还留着。
-pub(crate) fn brief(raw: &str) -> String {
-    perceive(raw, &|qq| Some(format!("QQ{qq}")))
+pub(crate) fn brief(raw: &str, quotes: QuoteLookup<'_>) -> String {
+    perceive(raw, &|qq| Some(format!("QQ{qq}")), quotes)
 }
 
 /// 两条出口共用的转写流水线
-fn perceive(raw: &str, lookup: &dyn Fn(u64) -> Option<String>) -> String {
+fn perceive(
+    raw: &str,
+    lookup: &dyn Fn(u64) -> Option<String>,
+    quotes: QuoteLookup<'_>,
+) -> String {
     let segments = from_cq(&unwrap_markdown(raw));
-    let rendered = render_segments(&segments, lookup);
+    let rendered = render_segments(&segments, lookup, quotes);
     let plain = strip_markup(&rendered);
     // 压掉多余空白（markdown 换行很多，但一句话不需要那么多行）
     let collapsed: String = plain
