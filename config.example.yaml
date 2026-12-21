@@ -46,6 +46,8 @@ vision:
   base_url: "https://api.deepseek.com"            # 独立 API 地址
   model: "deepseek-flash"                        # DeepSeek 当前支持图片的模型
   detail: "auto"                                 # auto / low / high / original
+  # 对话里内联发送的图片按 detail 缩到最长边 512 / 1024 / 2048 像素
+  # (low / auto / high，original 不缩)，GIF 只取首帧；以链接直传的图片不处理
   max_image_bytes: 10485760                       # 10 MiB，内联单图最多 32 MiB
   max_tokens: 256
 
