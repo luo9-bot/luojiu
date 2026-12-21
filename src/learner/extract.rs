@@ -74,11 +74,16 @@ fn should_attempt(group_id: u64, now: u64) -> bool {
     true
 }
 
-/// 只留下归属明确、非她自己、带文字内容的用户发言：剥 emoji、压空白、限长
-fn clean_messages(self_qq: u64, messages: &[(u64, String)]) -> Vec<PendingMessage> {
+/// 只留下归属明确、非她自己、不在学习黑名单、带文字内容的用户发言：剥 emoji、压空白、限长
+fn clean_messages(
+    self_qq: u64,
+    excluded: &[u64],
+    messages: &[(u64, String)],
+) -> Vec<PendingMessage> {
     messages
         .iter()
         .filter(|(user_id, _)| *user_id > 0 && (self_qq == 0 || *user_id != self_qq))
+        .filter(|(user_id, _)| !excluded.contains(user_id))
         .filter_map(|(user_id, raw)| {
             let stripped = crate::emoji::strip_emoji(raw);
             let collapsed = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -300,8 +305,8 @@ pub(crate) fn learn_from_messages(group_id: u64, messages: &[(u64, String)]) {
     if group_id == 0 {
         return;
     }
-    let self_qq = crate::config::get().self_qq;
-    let cleaned = clean_messages(self_qq, messages);
+    let cfg = crate::config::get();
+    let cleaned = clean_messages(cfg.self_qq, &cfg.learner.exclude_users, messages);
     if cleaned.is_empty() {
         return;
     }
@@ -415,7 +420,9 @@ mod tests {
             msg(10002, "今天  \n 吃火锅"),
             msg(10003, &long),
         ];
-        let cleaned = clean_messages(999, &raw);
+        let cleaned = clean_messages(999, &[], &raw);
+        let without_excluded = clean_messages(999, &[10002], &raw);
+        assert!(without_excluded.iter().all(|m| m.user_id != 10002));
         assert_eq!(cleaned.len(), 2);
         assert_eq!(cleaned[0].user_id, 10002);
         assert_eq!(cleaned[0].text, "今天 吃火锅");

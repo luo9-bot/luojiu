@@ -151,6 +151,7 @@ const sections = [
   },
   { id: 'conversation', label: '对话', color: 'var(--success)',
     fields: [
+      { key: 'learner.exclude_users', label: '不参与表达学习的 QQ 号', type: 'array' },
       { key: 'conversation.max_history', label: '最大历史轮数', type: 'number' },
       { key: 'conversation.history_token_budget', label: '历史 Token 预算(估算)', type: 'number' },
       { key: 'conversation.quote_after_messages', label: '隔几条后引用回复(0 不引用)', type: 'number' },
