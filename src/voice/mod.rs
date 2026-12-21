@@ -78,6 +78,18 @@ fn image_context_blocks<'a>(
     blocks
 }
 
+/// 更早对话的压缩摘要（历史窗口裁掉的部分）：随本轮事实一起递给她
+fn append_summary_block(user_content: &mut String, group_id: u64, user_id: u64, label: &str) {
+    let summary =
+        crate::read_shared_state(|state| state.get_conversation_summary(group_id, user_id));
+    let summary = summary.trim();
+    if summary.is_empty() {
+        return;
+    }
+    user_content.push_str("\n\n");
+    user_content.push_str(&format!("# {label}\n{summary}"));
+}
+
 /// 把指代绑定行写进 user 消息，并把对应图片源并进本轮图片列表；
 /// 绑定行会标出该图在这轮内容里的 `[图片N]`，多人多图时不再靠猜。
 fn append_image_context(
@@ -224,6 +236,12 @@ pub(crate) fn speak_group(
         utterances.iter().map(|u| (u.user_id, u.text.as_str())),
     );
     append_image_context(&mut user_content, context_blocks, &mut turn_images);
+    append_summary_block(
+        &mut user_content,
+        group_id,
+        primary,
+        &format!("你和{}在这群更早聊过的摘要", display_name(primary, group_id)),
+    );
     if let Some(block) = group_history_block(group_id, utterances.len()) {
         user_content.push_str("\n\n");
         user_content.push_str(&block);
@@ -357,6 +375,12 @@ pub(crate) fn speak_private(
         std::iter::once((user_id, message)),
     );
     append_image_context(&mut user_content, context_blocks, &mut turn_images);
+    append_summary_block(
+        &mut user_content,
+        0,
+        user_id,
+        &format!("你和{}更早聊过的摘要", display_name(user_id, 0)),
+    );
     if !loops.is_empty() {
         user_content.push_str("\n\n你惦记的：\n");
         user_content.push_str(
