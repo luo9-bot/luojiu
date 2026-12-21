@@ -174,6 +174,7 @@ use tools::{
 
 pub(crate) mod digest;
 mod prompt;
+mod asides;
 mod review;
 
 pub(super) use prompt::{PLAN_IN_TOOL_LINES, plan_block};
@@ -731,10 +732,24 @@ fn guard_voice_reply(reply: &str, bot_name: &str, tool_names: &[&str]) -> Option
         })
         .collect();
 
-    if kept.is_empty() {
+    // 用户关掉动作描述后，出口处按同一设置确定性剔除括号旁白
+    let allow_actions = config::get().conversation.action_descriptions;
+    let spoken: Vec<String> = kept
+        .into_iter()
+        .map(|s| {
+            if allow_actions {
+                s.to_string()
+            } else {
+                asides::strip_action_asides(s)
+            }
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    if spoken.is_empty() {
         return None;
     }
-    Some(kept.join("|^|"))
+    Some(spoken.join("|^|"))
 }
 
 #[cfg(test)]
