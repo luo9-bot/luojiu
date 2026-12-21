@@ -318,6 +318,15 @@ pub(crate) fn process_group_batch(group_id: u64, user_msgs: &[GroupBatch]) {
     let cfg = config::get();
     let self_qq = cfg.self_qq;
 
+    // ── 表达学习：素材在后台按群累计，禁言/配额/沉默时听到的话也照攒 ──
+    let learn_msgs: Vec<(u64, String)> = user_msgs
+        .iter()
+        .map(|batch| (batch.user_id, batch.taken.messages.clone()))
+        .collect();
+    crate::logging::spawn(move || {
+        crate::learner::learn_from_messages(group_id, &learn_msgs);
+    });
+
     // ── 她自己在群里被禁言：话照听，但不调用模型、不尝试发注定失败的消息 ──
     if crate::mute::is_muted(group_id, crate::util::now_millis()) {
         let utterances = group_utterances(group_id, user_msgs);
@@ -446,17 +455,6 @@ pub(crate) fn process_group_batch(group_id: u64, user_msgs: &[GroupBatch]) {
         quota_available,
         false,
     );
-
-    // ── 表达学习：从群聊消息中学习语言风格（后台） ──
-    if crate::learner::should_learn(group_id) {
-        let learn_msgs: Vec<(u64, String)> = user_msgs
-            .iter()
-            .map(|batch| (batch.user_id, batch.taken.messages.clone()))
-            .collect();
-        crate::logging::spawn(move || {
-            crate::learner::learn_from_messages(group_id, &learn_msgs);
-        });
-    }
 }
 
 /// 把这批群发言写进她的感官；返回她是否正在睡（睡着就不再进入表达决策）

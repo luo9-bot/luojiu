@@ -44,10 +44,15 @@ pub(crate) fn load_store() -> LearnerStore {
     STORE.load()
 }
 
-pub(crate) fn save_store(store: &LearnerStore) {
-    STORE.store(store);
+/// 原子读改写并落盘：表达与黑话按群归并时不能整份覆盖别的群的学习结果
+pub(crate) fn update_store<R>(change: impl FnOnce(&mut LearnerStore) -> R) -> R {
+    STORE.update(change)
 }
 
 pub(crate) const LEARN_INTERVAL_SECS: u64 = 30;
 pub(crate) const MIN_MESSAGES: usize = 5;
 pub(crate) const SIMILARITY_THRESHOLD: f64 = 0.75;
+/// 每个群最多攒这么多条待学习素材；超了丢最旧的，避免安静群长期占内存
+pub(crate) const PENDING_MAX: usize = 80;
+/// 单条素材进模型前最多保留的字符数
+pub(crate) const MESSAGE_MAX_CHARS: usize = 120;
