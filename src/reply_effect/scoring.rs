@@ -342,7 +342,7 @@ pub(crate) fn judge_with_llm(record: &ReplyEffectRecord) -> Option<LlmJudgeScore
 
     let rendered = crate::prompt::PromptManager::get().render("reply_effect_judge", &vars);
 
-    match crate::ai::analyze("", &rendered) {
+    match crate::ai::analyze(crate::ai::ModelTier::Fast, "", &rendered) {
         Ok(response) => {
             if let Some(json_str) = crate::ai::extract_json(&response)
                 && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json_str)

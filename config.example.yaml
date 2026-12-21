@@ -11,6 +11,12 @@ api_key: "sk-xxxxxxxxxxxxxxxxxxxxxxxx"
 base_url: "https://api.deepseek.com"
 model: "deepseek-chat"
 
+# 快速模型 (可选)：表达学习、对话摘要、记忆提取、称呼核对、回复效果评分、
+# 个人事项提取这些后台小任务交给它；建议填一个更便宜、响应更快的模型。
+# 与主模型共用 api_key / base_url。留空则沿用 model。
+# 危机判定、发言前自审和发言本身始终使用 model。
+fast_model: ""
+
 # 机器人名称 (可选，默认 "洛玖")
 # 用于模板中的 {bot_name} 占位符
 bot_name: "洛玖"

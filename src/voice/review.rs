@@ -125,7 +125,7 @@ pub(crate) fn review_reply(
         ChatMessage::text("system", reviewer),
         ChatMessage::user_with_images(material, images),
     ];
-    let raw = match crate::ai::analyze_messages(messages, "self_review") {
+    let raw = match crate::ai::analyze_messages(crate::ai::ModelTier::Main, messages, "self_review") {
         Ok(raw) => raw,
         Err(error) => {
             warn!(%error, "self_review: 审阅调用失败，放行原草稿");
