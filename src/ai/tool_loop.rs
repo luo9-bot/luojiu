@@ -11,13 +11,13 @@
 //! 工具结果的回传沿用既有模式：以文本形式追加到消息列表，
 //! 避免依赖各后端对 `tool` 角色 / tool_call_id 的兼容性差异。
 
-use tracing::debug;
+use tracing::{debug, warn};
 
 use super::client::chat_completion;
 use super::error::{LlmError, SilenceCause, TurnShape, Utterance};
 use super::guard::{ALL_TOOL_NAMES, detect_leaked_tool_call};
 use super::provider::track_usage;
-use super::types::{ChatMessage, ChatRequest, Tool, ToolOutcome};
+use super::types::{ChatMessage, ChatRequest, Tool, ToolOutcome, parse_tool_arguments};
 use crate::config;
 
 /// 输出被判为无效（把工具调用写成文字）时，最多回传纠正几次
@@ -97,6 +97,7 @@ pub(crate) fn run_tool_loop(
             observe(TurnShape::UpstreamFailed, "empty_choices");
             return Utterance::failed(LlmError::EmptyChoices);
         };
+        let truncated = choice.truncated_by_length();
         let message = choice.message;
 
         // 工具调用：执行并回传结果，继续下一轮
@@ -112,6 +113,56 @@ pub(crate) fn run_tool_loop(
             && let Some(first) = tool_calls.first()
         {
             let name = first.function.name.clone();
+            // 被输出长度截断的工具调用不能拿去执行：参数可能只剩一半，
+            // 过去会被当成 `{}` 静默执行（例如空参数 say / send_sticker）。
+            if truncated {
+                invalid_outputs += 1;
+                observe(TurnShape::ToolCallTruncated, &name);
+                warn!(
+                    round,
+                    tool = %name,
+                    attempts = invalid_outputs,
+                    "tool_loop: 工具调用被输出长度截断，拒绝执行不完整参数"
+                );
+                if invalid_outputs >= MAX_INVALID_OUTPUT_CORRECTIONS {
+                    return Utterance::silent(SilenceCause::InvalidOutput {
+                        attempts: invalid_outputs,
+                    });
+                }
+                messages.push(ChatMessage::text(
+                    "user",
+                    format!(
+                        "（你刚才的 {name} 工具调用被输出长度截断了，参数不完整，系统没有执行。）\n\n请缩短内容后重新调用 {name}，或直接输出你要说的话（输出即发言），或调用 finish 保持沉默。"
+                    ),
+                ));
+                continue;
+            }
+            let args = match parse_tool_arguments(&first.function.arguments) {
+                Ok(args) => args,
+                Err(reason) => {
+                    invalid_outputs += 1;
+                    observe(TurnShape::ToolCallMalformed, &name);
+                    warn!(
+                        round,
+                        tool = %name,
+                        attempts = invalid_outputs,
+                        reason,
+                        "tool_loop: 工具调用参数不完整或不可解析，拒绝执行"
+                    );
+                    if invalid_outputs >= MAX_INVALID_OUTPUT_CORRECTIONS {
+                        return Utterance::silent(SilenceCause::InvalidOutput {
+                            attempts: invalid_outputs,
+                        });
+                    }
+                    messages.push(ChatMessage::text(
+                        "user",
+                        format!(
+                            "（你刚才的 {name} 工具调用参数不完整（{reason}），系统没有执行。）\n\n请重新发出完整参数的工具调用，或直接输出你要说的话（输出即发言），或调用 finish 保持沉默。"
+                        ),
+                    ));
+                    continue;
+                }
+            };
             let has_narration = message
                 .content
                 .as_ref()
@@ -138,8 +189,6 @@ pub(crate) fn run_tool_loop(
             } else {
                 observe(TurnShape::ToolCallClean, &name);
             }
-            let args = serde_json::from_str::<serde_json::Value>(&first.function.arguments)
-                .unwrap_or(serde_json::json!({}));
             debug!(round, tool = %name, "tool_loop: tool call");
             match on_tool(&name, &args) {
                 // 工具主动要求收场（例如 say 已产出、或 finish）：这是她的决定
@@ -225,4 +274,17 @@ pub(crate) fn run_tool_loop(
     }
     debug!(max_rounds, "tool_loop: max rounds reached, staying silent");
     Utterance::silent(SilenceCause::BudgetExhausted { rounds: max_rounds })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncated_tool_arguments_are_rejected_instead_of_executed_as_empty() {
+        assert!(parse_tool_arguments("{\"text\":\"写到一半").is_err());
+        assert!(parse_tool_arguments("{\"text\":\"说完了\"}").is_ok());
+        assert!(parse_tool_arguments("[1]").is_err());
+        assert!(parse_tool_arguments("").unwrap().is_object());
+    }
 }

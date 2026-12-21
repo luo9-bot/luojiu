@@ -153,6 +153,31 @@ pub(crate) struct Usage {
 #[derive(Deserialize)]
 pub(crate) struct ChatChoice {
     pub message: ChatMessage,
+    /// 上游截断原因：`"length"` 表示输出没写完，工具调用参数可能只剩一半
+    #[serde(default)]
+    pub finish_reason: Option<String>,
+}
+
+impl ChatChoice {
+    /// 是否因输出长度上限被截断
+    pub(crate) fn truncated_by_length(&self) -> bool {
+        self.finish_reason.as_deref() == Some("length")
+    }
+}
+
+/// 工具调用参数必须是完整 JSON 对象；空串视为无参（部分后端对无参工具返回 ""）
+pub(crate) fn parse_tool_arguments(raw: &str) -> Result<serde_json::Value, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(serde_json::json!({}));
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(trimmed).map_err(|_| "工具调用参数不是完整 JSON")?;
+    if value.is_object() {
+        Ok(value)
+    } else {
+        Err("工具调用参数不是对象")
+    }
 }
 
 /// 工具执行结果（表达管线的工具循环使用）
@@ -195,5 +220,45 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(parsed.content.unwrap().plain_text(), "第一段");
+    }
+
+    #[test]
+    fn finish_reason_length_marks_truncated_choice() {
+        let parsed: ChatResponse = serde_json::from_value(serde_json::json!({
+            "choices": [{
+                "message": {"role": "assistant", "content": "写到一半"},
+                "finish_reason": "length"
+            }]
+        }))
+        .unwrap();
+        assert!(parsed.choices[0].truncated_by_length());
+        let normal: ChatResponse = serde_json::from_value(serde_json::json!({
+            "choices": [{"message": {"role": "assistant", "content": "完整"}}]
+        }))
+        .unwrap();
+        assert!(
+            !normal.choices[0].truncated_by_length(),
+            "旧响应没有 finish_reason 不当作截断"
+        );
+    }
+
+    #[test]
+    fn tool_arguments_reject_truncated_or_non_object_json() {
+        assert_eq!(
+            parse_tool_arguments("{\"text\":\"你好\"}").unwrap()["text"],
+            "你好"
+        );
+        assert!(
+            parse_tool_arguments("").unwrap().is_object(),
+            "空参数按无参工具处理"
+        );
+        assert!(
+            parse_tool_arguments("{\"text\":\"写到一半").is_err(),
+            "截断 JSON 必须拒绝"
+        );
+        assert!(
+            parse_tool_arguments("[1,2]").is_err(),
+            "工具参数必须是对象"
+        );
     }
 }

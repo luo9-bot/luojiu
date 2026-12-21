@@ -156,6 +156,10 @@ pub(crate) enum TurnShape {
     ToolCallWithNarration,
     /// 一次响应里含多个工具调用
     ToolCallMultiple,
+    /// 工具调用被输出长度截断（参数不完整，不能执行）
+    ToolCallTruncated,
+    /// 工具调用参数不是完整 JSON 对象
+    ToolCallMalformed,
     /// 轮次用尽（模型一直在调工具而没表态）
     RoundsExhausted,
     /// 上游故障（不是模型输出的问题，不参与契约合法率）
@@ -172,6 +176,8 @@ impl TurnShape {
             TurnShape::ToolCallClean => "tool_call_clean",
             TurnShape::ToolCallWithNarration => "tool_call_with_narration",
             TurnShape::ToolCallMultiple => "tool_call_multiple",
+            TurnShape::ToolCallTruncated => "tool_call_truncated",
+            TurnShape::ToolCallMalformed => "tool_call_malformed",
             TurnShape::RoundsExhausted => "rounds_exhausted",
             TurnShape::UpstreamFailed => "upstream_failed",
         }
@@ -207,6 +213,8 @@ mod tests {
             TurnShape::ToolCallClean,
             TurnShape::ToolCallWithNarration,
             TurnShape::ToolCallMultiple,
+            TurnShape::ToolCallTruncated,
+            TurnShape::ToolCallMalformed,
             TurnShape::RoundsExhausted,
         ] {
             assert!(shape.counts_toward_contract(), "{shape:?} 应参与统计");
@@ -224,6 +232,8 @@ mod tests {
             TurnShape::LeakedToolText,
             TurnShape::ToolCallWithNarration,
             TurnShape::ToolCallMultiple,
+            TurnShape::ToolCallTruncated,
+            TurnShape::ToolCallMalformed,
             TurnShape::RoundsExhausted,
         ] {
             assert!(
@@ -238,6 +248,8 @@ mod tests {
         // 标签会进数据库并被后台读取，改名等于破坏历史数据
         assert_eq!(TurnShape::PlainText.as_str(), "plain_text");
         assert_eq!(TurnShape::ToolCallClean.as_str(), "tool_call_clean");
+        assert_eq!(TurnShape::ToolCallTruncated.as_str(), "tool_call_truncated");
+        assert_eq!(TurnShape::ToolCallMalformed.as_str(), "tool_call_malformed");
         assert_eq!(TurnShape::RoundsExhausted.as_str(), "rounds_exhausted");
     }
 

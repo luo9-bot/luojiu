@@ -93,6 +93,8 @@ fn shape_from_label(label: &str) -> Option<TurnShape> {
         TurnShape::ToolCallClean,
         TurnShape::ToolCallWithNarration,
         TurnShape::ToolCallMultiple,
+        TurnShape::ToolCallTruncated,
+        TurnShape::ToolCallMalformed,
         TurnShape::RoundsExhausted,
         TurnShape::UpstreamFailed,
     ]
