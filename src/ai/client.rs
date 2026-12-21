@@ -6,7 +6,9 @@
 //! 于是"上游慢"直接变成"整只机器人慢"。
 //!
 //! 这里提供的语义（见 `.docs/counter-world-design.md` §4.3.2）：
-//! - 可重试错误（超时、连接、5xx、429）按指数退避重试，次数有上限；
+//! - 可重试错误（连接、5xx、429）按指数退避重试，次数有上限；
+//! - 请求发出后的超时不重发（照样计费，还会把串行队列再堵一个超时时长）；
+//! - 429 / 503 带 `Retry-After` 时按它等待，要求等太久就直接熔断到那时；
 //! - 4xx 立即上抛：那是我们的请求写错了；
 //! - 连续可重试失败达到阈值后**打开熔断**，打开期间立即失败，
 //!   不再让每条消息都去等一次超时。
@@ -29,6 +31,10 @@ const BASE_BACKOFF_MS: u64 = 250;
 const BREAKER_THRESHOLD: u32 = 5;
 /// 熔断打开多久（秒）
 const BREAKER_OPEN_SECS: u64 = 60;
+/// 愿意原地等待 `Retry-After` 的上限（秒）
+const MAX_INLINE_WAIT_SECS: u64 = 8;
+/// `Retry-After` 触发的熔断最长开多久（秒）
+const MAX_RATE_LIMIT_OPEN_SECS: u64 = 300;
 
 /// 连续可重试失败计数
 static CONSECUTIVE_FAILURES: AtomicU32 = AtomicU32::new(0);
@@ -49,7 +55,7 @@ fn record_success() {
 
 /// 调用失败：累计可重试失败，达到阈值就打开熔断
 fn record_failure(error: &LlmError, now: u64) {
-    if !error.is_retryable() {
+    if !error.is_upstream_fault() {
         // 请求本身有问题，与"上游不可用"无关，不该污染熔断计数
         return;
     }
@@ -77,27 +83,22 @@ fn attempt(req: &ChatRequest) -> Result<ChatResponse, LlmError> {
         .header("Authorization", &format!("Bearer {}", cfg.api_key))
         .header("Content-Type", "application/json")
         .send(json_body.as_bytes())
-        .map_err(|e| {
-            // ureq 把超时/连接失败都归到 io 错误里，这里按是否 timeout 分类
-            let text = e.to_string();
-            let retryable = !text.contains("Invalid") && !text.contains("invalid url");
-            LlmError::Transport {
-                retryable,
-                source: text,
-            }
-        })?;
+        .map_err(transport_error)?;
 
     let status = resp.status().as_u16();
-    let body = resp
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| LlmError::Transport {
-            retryable: true,
-            source: e.to_string(),
-        })?;
+    let retry_after_secs = resp
+        .headers()
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse().ok());
+    let body = resp.body_mut().read_to_string().map_err(transport_error)?;
 
     if !(200..300).contains(&status) {
-        return Err(LlmError::Status { code: status, body });
+        return Err(LlmError::Status {
+            code: status,
+            body,
+            retry_after_secs,
+        });
     }
 
     let parsed: ChatResponse = serde_json::from_str(&body).map_err(|e| LlmError::Malformed {
@@ -107,6 +108,61 @@ fn attempt(req: &ChatRequest) -> Result<ChatResponse, LlmError> {
         return Err(LlmError::EmptyChoices);
     }
     Ok(parsed)
+}
+
+/// 按"请求有没有送达"给传输错误分类
+fn transport_error(error: ureq::Error) -> LlmError {
+    let source = error.to_string();
+    match error {
+        // 解析与连接阶段超时：请求没送到，可以放心重试
+        ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect) => {
+            LlmError::Transport {
+                retryable: true,
+                source,
+            }
+        }
+        ureq::Error::Timeout(_) => LlmError::Timeout { source },
+        ureq::Error::BadUri(_) | ureq::Error::Http(_) => LlmError::Transport {
+            retryable: false,
+            source,
+        },
+        _ => LlmError::Transport {
+            retryable: true,
+            source,
+        },
+    }
+}
+
+/// 失败之后下一步做什么
+#[derive(Debug, PartialEq, Eq)]
+enum NextStep {
+    /// 等这么久再试
+    Retry(Duration),
+    /// 上游要求等很久：熔断这么多秒，本次放弃
+    OpenBreaker(u64),
+    /// 放弃
+    GiveUp,
+}
+
+fn next_step(error: &LlmError, attempt_index: u32) -> NextStep {
+    if !error.is_retryable() {
+        return NextStep::GiveUp;
+    }
+    let retry_after = match error {
+        LlmError::Status {
+            retry_after_secs, ..
+        } => *retry_after_secs,
+        _ => None,
+    };
+    if let Some(secs) = retry_after
+        && secs > MAX_INLINE_WAIT_SECS
+    {
+        return NextStep::OpenBreaker(secs.min(MAX_RATE_LIMIT_OPEN_SECS));
+    }
+    if attempt_index + 1 >= MAX_ATTEMPTS {
+        return NextStep::GiveUp;
+    }
+    NextStep::Retry(retry_after.map_or_else(|| backoff(attempt_index), Duration::from_secs))
 }
 
 /// 带重试与熔断的模型调用
@@ -129,19 +185,24 @@ pub(crate) fn chat_completion(req: &ChatRequest) -> Result<ChatResponse, LlmErro
                 return Ok(response);
             }
             Err(error) => {
-                let retryable = error.is_retryable();
                 record_failure(&error, crate::util::now_secs());
                 debug!(
                     attempt = attempt_index + 1,
                     kind = error.kind(),
-                    retryable,
+                    retryable = error.is_retryable(),
                     "llm: 调用失败"
                 );
-                if !retryable || attempt_index + 1 >= MAX_ATTEMPTS {
-                    return Err(error);
-                }
+                let delay = match next_step(&error, attempt_index) {
+                    NextStep::Retry(delay) => delay,
+                    NextStep::OpenBreaker(secs) => {
+                        BREAKER_OPEN_UNTIL.store(crate::util::now_secs() + secs, Ordering::Release);
+                        warn!(open_secs = secs, "llm: 上游限流，按 Retry-After 熔断");
+                        return Err(error);
+                    }
+                    NextStep::GiveUp => return Err(error),
+                };
                 last_error = Some(error);
-                if !crate::shutdown::sleep(backoff(attempt_index)) {
+                if !crate::shutdown::sleep(delay) {
                     return Err(LlmError::Transport {
                         retryable: false,
                         source: "插件正在退出，取消模型请求重试".to_string(),
@@ -181,6 +242,45 @@ mod tests {
         );
     }
 
+    fn status(code: u16, retry_after_secs: Option<u64>) -> LlmError {
+        LlmError::Status {
+            code,
+            body: String::new(),
+            retry_after_secs,
+        }
+    }
+
+    #[test]
+    fn timeout_is_never_resent_but_still_counts_as_upstream_fault() {
+        let timeout = LlmError::Timeout {
+            source: "等待响应超时".into(),
+        };
+        assert_eq!(next_step(&timeout, 0), NextStep::GiveUp);
+        assert!(timeout.is_upstream_fault());
+    }
+
+    #[test]
+    fn retry_after_decides_between_waiting_and_breaking() {
+        assert_eq!(
+            next_step(&status(429, Some(3)), 0),
+            NextStep::Retry(Duration::from_secs(3))
+        );
+        assert_eq!(
+            next_step(&status(429, Some(60)), 0),
+            NextStep::OpenBreaker(60)
+        );
+        assert_eq!(
+            next_step(&status(429, Some(86_400)), 2),
+            NextStep::OpenBreaker(MAX_RATE_LIMIT_OPEN_SECS)
+        );
+        assert!(matches!(
+            next_step(&status(503, None), 0),
+            NextStep::Retry(_)
+        ));
+        assert_eq!(next_step(&status(503, None), 2), NextStep::GiveUp);
+        assert_eq!(next_step(&status(400, Some(1)), 0), NextStep::GiveUp);
+    }
+
     /// 熔断是**全局**状态，因此整个状态机只在一个测试里走完。
     ///
     /// 拆成多个 `#[test]` 会让它们并行交错、互相覆盖 `BREAKER_OPEN_UNTIL`——
@@ -203,10 +303,7 @@ mod tests {
         // 可重试错误累计到阈值即打开
         for _ in 0..BREAKER_THRESHOLD {
             record_failure(
-                &LlmError::Status {
-                    code: 503,
-                    body: String::new(),
-                },
+                &status(503, None),
                 now,
             );
         }

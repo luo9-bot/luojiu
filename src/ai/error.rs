@@ -11,10 +11,17 @@
 pub(crate) enum LlmError {
     /// 请求体无法序列化——我们的 bug，重试没有意义
     Serialize { source: String },
-    /// 传输层失败（连接、超时、读取）
+    /// 传输层失败（连接、读取）
     Transport { retryable: bool, source: String },
+    /// 请求已经发出、等到超时也没拿到结果
+    Timeout { source: String },
     /// 上游返回非 2xx
-    Status { code: u16, body: String },
+    Status {
+        code: u16,
+        body: String,
+        /// 上游通过 `Retry-After` 要求的等待秒数
+        retry_after_secs: Option<u64>,
+    },
     /// 响应体不是我们认识的形状
     Malformed { source: String },
     /// 响应体合法但没有 choices
@@ -36,8 +43,16 @@ impl LlmError {
             LlmError::Serialize { .. }
             | LlmError::Malformed { .. }
             | LlmError::EmptyChoices
+            // 超时不重发：上游多半还在生成（照样计费），而串行队列
+            // 每多等一次就是一整个超时时长
+            | LlmError::Timeout { .. }
             | LlmError::BreakerOpen { .. } => false,
         }
+    }
+
+    /// 是否说明上游此刻不健康（计入熔断）
+    pub(crate) fn is_upstream_fault(&self) -> bool {
+        matches!(self, LlmError::Timeout { .. }) || self.is_retryable()
     }
 
     /// 稳定的短标签，用于日志与统计（不要用 Debug 输出当标签）
@@ -45,6 +60,7 @@ impl LlmError {
         match self {
             LlmError::Serialize { .. } => "serialize",
             LlmError::Transport { .. } => "transport",
+            LlmError::Timeout { .. } => "timeout",
             LlmError::Status { .. } => "status",
             LlmError::Malformed { .. } => "malformed",
             LlmError::EmptyChoices => "empty_choices",
@@ -61,7 +77,8 @@ impl std::fmt::Display for LlmError {
             LlmError::Transport { retryable, source } => {
                 write!(f, "传输失败(retryable={retryable}): {source}")
             }
-            LlmError::Status { code, body } => write!(f, "上游返回 {code}: {body}"),
+            LlmError::Timeout { source } => write!(f, "请求超时: {source}"),
+            LlmError::Status { code, body, .. } => write!(f, "上游返回 {code}: {body}"),
             LlmError::Malformed { source } => write!(f, "响应体无法解析: {source}"),
             LlmError::EmptyChoices => write!(f, "响应没有 choices"),
             LlmError::BreakerOpen { retry_after_secs } => {
@@ -269,7 +286,8 @@ mod tests {
         assert!(
             !LlmError::Status {
                 code: 400,
-                body: String::new()
+                body: String::new(),
+                retry_after_secs: None,
             }
             .is_retryable()
         );
@@ -295,7 +313,8 @@ mod tests {
             assert!(
                 LlmError::Status {
                     code,
-                    body: String::new()
+                    body: String::new(),
+                retry_after_secs: None,
                 }
                 .is_retryable(),
                 "{code} 应该是可重试的"
