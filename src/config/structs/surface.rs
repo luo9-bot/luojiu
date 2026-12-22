@@ -58,6 +58,42 @@ impl VisionConfig {
     }
 }
 
+/// OpenAI-compatible audio transcription provider. Disabled by default.
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub(crate) struct SpeechConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default = "default_speech_base_url")]
+    pub base_url: String,
+    #[serde(default = "default_speech_model")]
+    pub model: String,
+    #[serde(default = "default_speech_timeout")]
+    pub timeout_secs: u64,
+    #[serde(default = "default_speech_max_audio_bytes")]
+    pub max_audio_bytes: usize,
+}
+
+impl Default for SpeechConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            api_key: String::new(),
+            base_url: default_speech_base_url(),
+            model: default_speech_model(),
+            timeout_secs: default_speech_timeout(),
+            max_audio_bytes: default_speech_max_audio_bytes(),
+        }
+    }
+}
+
+impl SpeechConfig {
+    pub(crate) fn enabled(&self) -> bool {
+        self.enabled && !self.api_key.trim().is_empty()
+    }
+}
+
 #[derive(Debug, Default, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum VisionApiFormat {
