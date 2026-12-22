@@ -66,6 +66,20 @@ pub(crate) fn import_json(bytes: &[u8]) -> Result<KnowledgePack, String> {
     Ok(pack)
 }
 
+pub(crate) fn remove(id: &str, version: &str) -> Result<(), String> {
+    if !valid_id(id) || !valid_id(version) {
+        return Err("invalid pack id/version".into());
+    }
+    let path = pack_path(id, version);
+    std::fs::remove_file(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            "knowledge pack not found".to_string()
+        } else {
+            format!("remove knowledge pack: {error}")
+        }
+    })
+}
+
 pub(crate) fn list() -> Vec<KnowledgePack> {
     let dir = pack_dir();
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new(); };
