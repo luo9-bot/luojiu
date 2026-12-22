@@ -136,3 +136,21 @@ pub(crate) fn all_user_ids() -> Vec<u64> {
     }
     ids
 }
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn old_memory_json_defaults_to_active_lifecycle() {
+        let json = r#"{"content":"用户喜欢咖啡","importance":"Important","created":1,"last_accessed":2,"access_count":3}"#;
+        let entry: MemoryEntry = serde_json::from_str(json).expect("旧版记忆应继续可读取");
+        assert_eq!(entry.lifecycle, MemoryLifecycle::Active);
+    }
+
+    #[test]
+    fn lifecycle_serializes_as_stable_snake_case_values() {
+        assert_eq!(serde_json::to_string(&MemoryLifecycle::Protected).unwrap(), "\"protected\"");
+        assert_eq!(serde_json::from_str::<MemoryLifecycle>("\"trashed\"").unwrap(), MemoryLifecycle::Trashed);
+    }
+}
