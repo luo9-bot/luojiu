@@ -1,12 +1,15 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use crate::util::MutexExt;
 
 const SCHEMA_VERSION: u32 = 1;
 const MAX_PACK_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 2_000;
 const MAX_PARAGRAPHS: usize = 50_000;
+
+static PACK_MUTATION_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", tag = "kind")]
@@ -105,6 +108,7 @@ impl KnowledgePack {
 }
 
 pub(crate) fn import_json(bytes: &[u8]) -> Result<KnowledgePack, String> {
+    let _guard = PACK_MUTATION_LOCK.lock_recover();
     if bytes.len() > MAX_PACK_BYTES {
         return Err("knowledge pack exceeds 8 MiB".into());
     }
@@ -124,6 +128,7 @@ pub(crate) fn import_json(bytes: &[u8]) -> Result<KnowledgePack, String> {
 }
 
 pub(crate) fn remove(id: &str, version: &str) -> Result<(), String> {
+    let _guard = PACK_MUTATION_LOCK.lock_recover();
     if !valid_id(id) || !valid_version(version) {
         return Err("invalid pack id/version".into());
     }
