@@ -243,6 +243,167 @@ pub(crate) fn search(
         .collect()
 }
 
+
+
+const BUNDLE_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct BundleManifest {
+    schema_version: u32,
+    pack_id: String,
+    pack_version: String,
+    document_count: usize,
+    payload_bytes: usize,
+    sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct KnowledgePackBundle {
+    manifest: BundleManifest,
+    payload: KnowledgePack,
+}
+
+fn sha256_hex(input: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+        0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+        0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+        0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+        0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    let mut data = input.to_vec();
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    data.push(0x80);
+    while data.len() % 64 != 56 {
+        data.push(0);
+    }
+    data.extend_from_slice(&bit_len.to_be_bytes());
+
+    let mut h = [
+        0x6a09e667u32, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    for chunk in data.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for (index, word) in chunk.chunks_exact(4).enumerate() {
+            w[index] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        }
+        for index in 16..64 {
+            let x = w[index - 15];
+            let y = w[index - 2];
+            let s0 = x.rotate_right(7) ^ x.rotate_right(18) ^ (x >> 3);
+            let s1 = y.rotate_right(17) ^ y.rotate_right(19) ^ (y >> 10);
+            w[index] = w[index - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[index - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for index in 0..64 {
+            let sum1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let choose = (e & f) ^ (!e & g);
+            let temp1 = hh
+                .wrapping_add(sum1)
+                .wrapping_add(choose)
+                .wrapping_add(K[index])
+                .wrapping_add(w[index]);
+            let sum0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let majority = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = sum0.wrapping_add(majority);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        for (state, value) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+            *state = state.wrapping_add(value);
+        }
+    }
+    h.iter().map(|word| format!("{word:08x}")).collect()
+}
+
+fn bundle_bytes(pack: &KnowledgePack) -> Result<Vec<u8>, String> {
+    pack.validate()?;
+    let payload = serde_json::to_vec(pack).map_err(|error| error.to_string())?;
+    let manifest = BundleManifest {
+        schema_version: BUNDLE_SCHEMA_VERSION,
+        pack_id: pack.id.clone(),
+        pack_version: pack.version.clone(),
+        document_count: pack.documents.len(),
+        payload_bytes: payload.len(),
+        sha256: sha256_hex(&payload),
+    };
+    serde_json::to_vec_pretty(&KnowledgePackBundle {
+        manifest,
+        payload: pack.clone(),
+    })
+    .map_err(|error| error.to_string())
+}
+
+fn parse_bundle(bytes: &[u8]) -> Result<KnowledgePack, String> {
+    if bytes.len() > MAX_PACK_BYTES + 16 * 1024 {
+        return Err("knowledge bundle exceeds size limit".into());
+    }
+    let bundle: KnowledgePackBundle = serde_json::from_slice(bytes)
+        .map_err(|error| format!("invalid knowledge bundle JSON: {error}"))?;
+    if bundle.manifest.schema_version != BUNDLE_SCHEMA_VERSION {
+        return Err("unsupported bundle schema_version".into());
+    }
+    let payload = serde_json::to_vec(&bundle.payload).map_err(|error| error.to_string())?;
+    if bundle.manifest.payload_bytes != payload.len() {
+        return Err("knowledge bundle payload size mismatch".into());
+    }
+    if bundle.manifest.sha256 != sha256_hex(&payload) {
+        return Err("knowledge bundle SHA-256 mismatch".into());
+    }
+    if bundle.manifest.pack_id != bundle.payload.id
+        || bundle.manifest.pack_version != bundle.payload.version
+        || bundle.manifest.document_count != bundle.payload.documents.len()
+    {
+        return Err("knowledge bundle manifest does not match payload".into());
+    }
+    bundle.payload.validate()?;
+    Ok(bundle.payload)
+}
+
+pub(crate) fn export_bundle(id: &str, version: &str) -> Result<Vec<u8>, String> {
+    if !valid_id(id) || !valid_version(version) {
+        return Err("invalid pack id/version".into());
+    }
+    let bytes = std::fs::read(pack_path(id, version)).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            "knowledge pack not found".to_string()
+        } else {
+            format!("read knowledge pack: {error}")
+        }
+    })?;
+    if bytes.len() > MAX_PACK_BYTES {
+        return Err("knowledge pack exceeds 8 MiB".into());
+    }
+    let pack: KnowledgePack =
+        serde_json::from_slice(&bytes).map_err(|error| format!("invalid installed pack: {error}"))?;
+    if pack.id != id || pack.version != version {
+        return Err("installed pack identity does not match requested path".into());
+    }
+    bundle_bytes(&pack)
+}
+
+pub(crate) fn import_bundle(bytes: &[u8]) -> Result<KnowledgePack, String> {
+    let pack = parse_bundle(bytes)?;
+    let payload = serde_json::to_vec(&pack).map_err(|error| error.to_string())?;
+    import_json(&payload)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,6 +421,45 @@ mod tests {
                 paragraphs: vec!["第一段内容".into(), "第二段内容".into()],
             }],
         }
+    }
+
+
+    #[test]
+    fn sha256_matches_standard_vectors() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn bundle_round_trip_preserves_pack_and_manifest() {
+        let original = pack(Visibility::Group { group_id: 42 });
+        let bytes = bundle_bytes(&original).unwrap();
+        let restored = parse_bundle(&bytes).unwrap();
+        assert_eq!(restored.id, original.id);
+        assert_eq!(restored.version, original.version);
+        assert_eq!(restored.documents[0].paragraphs, original.documents[0].paragraphs);
+        assert_eq!(restored.visibility, original.visibility);
+    }
+
+    #[test]
+    fn bundle_rejects_tampered_payload_and_manifest() {
+        let original = pack(Visibility::Public);
+        let bytes = bundle_bytes(&original).unwrap();
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        value["payload"]["title"] = serde_json::json!("tampered");
+        let tampered = serde_json::to_vec(&value).unwrap();
+        assert!(parse_bundle(&tampered).unwrap_err().contains("SHA-256"));
+
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        value["manifest"]["document_count"] = serde_json::json!(99);
+        let tampered = serde_json::to_vec(&value).unwrap();
+        assert!(parse_bundle(&tampered).unwrap_err().contains("manifest"));
     }
 
     #[test]
