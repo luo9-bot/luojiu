@@ -329,7 +329,11 @@ fn sha256_hex(input: &[u8]) -> String {
             *state = state.wrapping_add(value);
         }
     }
-    h.iter().map(|word| format!("{word:08x}")).collect()
+    let mut output = String::with_capacity(64);
+    for word in h {
+        output.push_str(&format!("{word:08x}"));
+    }
+    output
 }
 
 fn bundle_bytes(pack: &KnowledgePack) -> Result<Vec<u8>, String> {
