@@ -186,7 +186,7 @@ pub(crate) fn ai_review_all() {
                                 "normal",
                                 "AI review: removed outdated memory",
                             );
-                            memory.entries.retain(|e| !e.content.contains(content));
+                            memory.entries.retain(|e| e.lifecycle == super::store::MemoryLifecycle::Protected || !e.content.contains(content));
                         }
                     }
                 }
@@ -220,7 +220,7 @@ pub(crate) fn ai_review_all() {
                             _ => Importance::Normal,
                         };
                         if let Some(entry) =
-                            memory.entries.iter_mut().find(|e| e.content.contains(old))
+                            memory.entries.iter_mut().find(|e| e.lifecycle != super::store::MemoryLifecycle::Protected && e.content.contains(old))
                         {
                             super::ops_log::record(
                                 "review_update",
