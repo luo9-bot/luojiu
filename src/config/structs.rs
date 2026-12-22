@@ -65,6 +65,9 @@ pub(crate) struct Config {
     pub quota: QuotaConfig,
     #[serde(default)]
     pub sticker: StickerConfig,
+    /// 表达与黑话学习
+    #[serde(default)]
+    pub learner: LearnerConfig,
     /// 白名单：只允许这些用户使用私聊（为空则不限制）
     #[serde(default)]
     pub whitelist: Vec<u64>,
@@ -115,6 +118,7 @@ impl Default for Config {
             anti_injection: AntiInjectionConfig::default(),
             quota: QuotaConfig::default(),
             sticker: StickerConfig::default(),
+            learner: LearnerConfig::default(),
             whitelist: Vec::new(),
             blacklist: Vec::new(),
             auto_start_users: Vec::new(),
@@ -132,6 +136,14 @@ impl Config {
             fast => fast,
         }
     }
+}
+
+/// 表达与黑话学习配置
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+pub(crate) struct LearnerConfig {
+    /// 这些 QQ 号的发言不进学习素材（别的机器人、复读机、爱刷模板的人）
+    #[serde(default)]
+    pub exclude_users: Vec<u64>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
