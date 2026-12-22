@@ -5,6 +5,7 @@ mod config_api;
 mod emotion_api;
 mod handlers;
 mod humanity_api;
+mod knowledge_api;
 mod memory_api;
 mod mind_api;
 mod prompts_api;
@@ -175,6 +176,7 @@ fn route(request: &mut Request) -> Response<std::io::Cursor<Vec<u8>>> {
 
     match api_segs.first() {
         Some(&"memory") => memory_api::handle_memory(&method, &api_segs[1..], &body),
+        Some(&"knowledge-packs") => knowledge_api::handle_knowledge_packs(&method, &api_segs[1..], &body),
         Some(&"mind") => mind_api::handle_mind(&method, &api_segs[1..], &body),
         Some(&"working-memory") => memory_api::handle_working_memory(&method, &api_segs[1..], &body),
         Some(&"backups") => handlers::handle_backups(&method, &api_segs[1..], &body),
