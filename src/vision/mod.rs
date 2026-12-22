@@ -1,3 +1,5 @@
+mod downscale;
+
 use crate::{
     anti_injection,
     config::{self, VisionApiFormat, VisionConfig, VisionDetail},
@@ -294,7 +296,7 @@ pub(crate) fn prepare_chat_images(sources: &[String]) -> Vec<String> {
     sources
         .iter()
         .filter_map(|source| match prepare_image(source, &settings) {
-            Ok(url) => Some(url),
+            Ok(url) => Some(downscale::fit_to_detail(url, settings.detail)),
             Err(error) => {
                 debug!(%error, "vision: 对话图片准备失败");
                 None
