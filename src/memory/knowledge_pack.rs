@@ -347,7 +347,7 @@ fn bundle_bytes(pack: &KnowledgePack) -> Result<Vec<u8>, String> {
         payload_bytes: payload.len(),
         sha256: sha256_hex(&payload),
     };
-    serde_json::to_vec_pretty(&KnowledgePackBundle {
+    serde_json::to_vec(&KnowledgePackBundle {
         manifest,
         payload: pack.clone(),
     })
@@ -444,6 +444,7 @@ mod tests {
     fn bundle_round_trip_preserves_pack_and_manifest() {
         let original = pack(Visibility::Group { group_id: 42 });
         let bytes = bundle_bytes(&original).unwrap();
+        assert_eq!(bytes, bundle_bytes(&original).unwrap());
         let restored = parse_bundle(&bytes).unwrap();
         assert_eq!(restored.id, original.id);
         assert_eq!(restored.version, original.version);
