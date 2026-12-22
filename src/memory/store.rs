@@ -99,16 +99,8 @@ pub(crate) fn load_user_memory(user_id: u64) -> MemoryFile {
     crate::util::load_at(&user_path(user_id), "memory")
 }
 
-pub(crate) fn save_user_memory(user_id: u64, mem: &MemoryFile) {
-    crate::util::save_at(&user_path(user_id), "memory", mem);
-}
-
 pub(crate) fn load_group_user_memory(group_id: u64, user_id: u64) -> MemoryFile {
     crate::util::load_at(&group_user_path(group_id, user_id), "memory")
-}
-
-pub(crate) fn save_group_user_memory(group_id: u64, user_id: u64, mem: &MemoryFile) {
-    crate::util::save_at(&group_user_path(group_id, user_id), "memory", mem);
 }
 
 // 同一用户/群用户文件的读改写必须串行化，避免两个并发任务各自 load 后互相覆盖。

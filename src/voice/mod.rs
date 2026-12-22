@@ -540,8 +540,12 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
     }
 
     // 阶段二：决定行动
-    let mut decision_tools: Vec<Tool> =
-        vec![say_tool(), finish_tool(), plan_next_tool(), do_activity_tool()];
+    let mut decision_tools: Vec<Tool> = vec![
+        say_tool(),
+        finish_tool(),
+        plan_next_tool(),
+        do_activity_tool(),
+    ];
     // 回神是她回看自己一天的时刻，也是她勾掉计划最自然的时机
     decision_tools.extend(plan_tools());
     if cfg.humanity.foraging_enabled {

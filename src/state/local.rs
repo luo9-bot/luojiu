@@ -95,7 +95,10 @@ impl MessageBatch {
     fn push(&mut self, line: BatchLine, now: Instant, urgent: bool) {
         self.last_update = now;
         self.urgent |= urgent;
-        self.lines.push(line);
+        let index = self
+            .lines
+            .partition_point(|existing| existing.arrived_at_ms <= line.arrived_at_ms);
+        self.lines.insert(index, line);
     }
 }
 
@@ -145,23 +148,22 @@ pub(crate) struct BatchBuffer {
 }
 
 impl BatchBuffer {
-    pub(crate) fn append(
+    pub(crate) fn append_at(
         &mut self,
-        group_id: u64,
-        user_id: u64,
+        key: (u64, u64),
         message_id: i64,
         message: &str,
         entry_id: u64,
         urgent: bool,
+        arrived_at_ms: u64,
     ) {
-        let key: CtxKey = (group_id, user_id);
         let now = Instant::now();
         let line = BatchLine {
             message_id,
             text: message.to_string(),
             entry_id,
-            arrived_at: crate::util::now_secs(),
-            arrived_at_ms: crate::util::now_millis(),
+            arrived_at: arrived_at_ms / 1000,
+            arrived_at_ms,
         };
         match self.batches.get_mut(&key) {
             Some(batch) => batch.push(line, now, urgent),
@@ -424,8 +426,8 @@ mod tests {
     #[test]
     fn a_recalled_message_leaves_the_batch_without_its_neighbours() {
         let mut buffer = BatchBuffer::default();
-        buffer.append(20001, 10_001, 7, "被撤回的那句", 0, false);
-        buffer.append(20001, 10_002, 8, "别人还在说的话", 0, false);
+        buffer.append_at((20001, 10_001), 7, "被撤回的那句", 0, false, 1_000);
+        buffer.append_at((20001, 10_002), 8, "别人还在说的话", 0, false, 1_001);
 
         let removed = buffer.retract(&[crate::recall::Recalled {
             message: crate::recall::MessageRef::group(20001, 7),
@@ -444,7 +446,7 @@ mod tests {
     #[test]
     fn a_batch_left_empty_by_a_recall_is_dropped() {
         let mut buffer = BatchBuffer::default();
-        buffer.append(0, 10_001, 2, "只剩这一句", 0, false);
+        buffer.append_at((0, 10_001), 2, "只剩这一句", 0, false, 1_000);
         assert_eq!(
             buffer.retract(&[crate::recall::Recalled {
                 message: crate::recall::MessageRef::private(2),
@@ -456,5 +458,16 @@ mod tests {
             buffer.take_ready(NOW, |_| false).is_empty(),
             "空批次不该被交出去"
         );
+    }
+
+    #[test]
+    fn a_delayed_message_keeps_its_original_arrival_order() {
+        let mut buffer = BatchBuffer::default();
+        buffer.append_at((20001, 10_001), 2, "后到", 0, false, 2_000);
+        buffer.append_at((20001, 10_001), 1, "先到", 0, false, 1_000);
+
+        let ready = buffer.take_ready(NOW, |_| false);
+        assert_eq!(ready[0].1.messages, "先到\n后到");
+        assert_eq!(ready[0].1.message_ids, vec![1, 2]);
     }
 }

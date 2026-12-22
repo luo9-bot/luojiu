@@ -228,9 +228,15 @@ fn peak_deviation(peak: u64, hist_peaks: &[u64]) -> Option<String> {
     }
     let ratio = peak as f64 / med as f64;
     if ratio > PEAK_HI_RATIO {
-        Some(format!("这场在线峰值 {peak}；平常约 {med}，多了约 {}%", ((ratio - 1.0) * 100.0).round() as i64))
+        Some(format!(
+            "这场在线峰值 {peak}；平常约 {med}，多了约 {}%",
+            ((ratio - 1.0) * 100.0).round() as i64
+        ))
     } else if ratio < PEAK_LO_RATIO {
-        Some(format!("这场在线峰值 {peak}；平常约 {med}，少了约 {}%", ((1.0 - ratio) * 100.0).round() as i64))
+        Some(format!(
+            "这场在线峰值 {peak}；平常约 {med}，少了约 {}%",
+            ((1.0 - ratio) * 100.0).round() as i64
+        ))
     } else {
         None
     }
@@ -409,10 +415,7 @@ fn trim_regulars(regulars: &mut HashMap<String, Regular>) {
     if regulars.len() <= KEEP_REGULARS {
         return;
     }
-    let mut v: Vec<(String, u64)> = regulars
-        .iter()
-        .map(|(u, r)| (u.clone(), r.seen))
-        .collect();
+    let mut v: Vec<(String, u64)> = regulars.iter().map(|(u, r)| (u.clone(), r.seen)).collect();
     v.sort_by_key(|(_, s)| *s);
     let drop = regulars.len() - KEEP_REGULARS;
     for (u, _) in v.into_iter().take(drop) {
@@ -607,8 +610,14 @@ mod tests {
 
     #[test]
     fn hour_diff_wraps_around_midnight() {
-        assert!((hour_diff(1.0, 23.0) - 2.0).abs() < 1e-6, "1 点比 23 点晚 2 小时");
-        assert!((hour_diff(23.0, 1.0) + 2.0).abs() < 1e-6, "23 点比 1 点早 2 小时");
+        assert!(
+            (hour_diff(1.0, 23.0) - 2.0).abs() < 1e-6,
+            "1 点比 23 点晚 2 小时"
+        );
+        assert!(
+            (hour_diff(23.0, 1.0) + 2.0).abs() < 1e-6,
+            "23 点比 1 点早 2 小时"
+        );
         assert!((hour_diff(12.0, 12.0)).abs() < 1e-6);
     }
 
@@ -638,13 +647,20 @@ mod tests {
         assert!(short.contains("短"), "{short}");
         let ok = duration_deviation(7200, &hist);
         assert!(ok.is_none(), "差不多长不报");
-        assert!(duration_deviation(1800, &[600, 700]).is_none(), "样本不足不报");
+        assert!(
+            duration_deviation(1800, &[600, 700]).is_none(),
+            "样本不足不报"
+        );
     }
 
     #[test]
     fn peak_deviation_only_on_big_swings() {
         let hist = vec![1000, 1100, 900, 1050, 1000];
-        assert!(peak_deviation(2000, &hist).expect("翻倍应报").contains("多"));
+        assert!(
+            peak_deviation(2000, &hist)
+                .expect("翻倍应报")
+                .contains("多")
+        );
         assert!(peak_deviation(300, &hist).expect("暴跌应报").contains("少"));
         assert!(peak_deviation(1000, &hist).is_none(), "平常水平不报");
         assert!(peak_deviation(0, &hist).is_none(), "没量到在线不报");

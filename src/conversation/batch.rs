@@ -55,6 +55,9 @@ pub(crate) fn retract_recalled() {
     if recalled.is_empty() {
         return;
     }
+    for item in &recalled {
+        crate::speech::cancel_recalled(item);
+    }
     let removed = batches(|b| b.retract(&recalled));
     info!(
         removed,
@@ -74,14 +77,18 @@ pub(crate) fn process_expired_batches() {
     // `take_ready` 一次性返回结果，因此这里不把缓冲借用带出闭包。
     let ready: Vec<GroupBatch> = {
         let processing = processing_users().lock_recover();
-        batches(|b| b.take_ready(policy, |key| processing.contains(&key)))
-            .into_iter()
-            .map(|((group_id, user_id), taken)| GroupBatch {
-                group_id,
-                user_id,
-                taken,
+        batches(|b| {
+            b.take_ready(policy, |key| {
+                processing.contains(&key) || crate::speech::is_pending(key.0, key.1)
             })
-            .collect()
+        })
+        .into_iter()
+        .map(|((group_id, user_id), taken)| GroupBatch {
+            group_id,
+            user_id,
+            taken,
+        })
+        .collect()
     };
 
     if ready.is_empty() {

@@ -41,6 +41,8 @@ pub(crate) struct Config {
     pub style: StyleConfig,
     #[serde(default)]
     pub vision: VisionConfig,
+    #[serde(default)]
+    pub speech: SpeechConfig,
     /// 联网搜索（默认关闭）：她的行动而非系统的自动补丁；
     /// 结果只作转述感官、永不进入她的记忆（方案书：搜索给她知识，不给她记忆）
     #[serde(default)]
@@ -114,6 +116,7 @@ impl Default for Config {
             proactive: ProactiveConfig::default(),
             style: StyleConfig::default(),
             vision: VisionConfig::default(),
+            speech: SpeechConfig::default(),
             embedding: EmbeddingConfig::default(),
             messages: Messages::default(),
             log: LogConfig::default(),

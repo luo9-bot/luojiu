@@ -250,9 +250,9 @@ fn pick(
         entries
             .iter()
             .rev()
-            .find(|image| image.sender == asker && fresh(*image, at_ms))
+            .find(|image| image.sender == asker && fresh(image, at_ms))
     } else {
-        entries.iter().rev().find(|image| fresh(*image, at_ms))
+        entries.iter().rev().find(|image| fresh(image, at_ms))
     }
 }
 

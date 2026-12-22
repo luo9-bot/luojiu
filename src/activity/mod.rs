@@ -301,16 +301,19 @@ pub(crate) fn begin_watch_live() -> Result<String, String> {
     if rooms.is_empty() {
         return Err("你想看的直播这会儿都没开。".to_string());
     }
-    let Some(picked) = rooms
-        .iter()
-        .find(|r| r.state.as_ref().is_some_and(|s| s.is_live()))
-    else {
+    let Some((picked, state)) = rooms.iter().find_map(|room| {
+        let state = room.state.as_ref()?;
+        state.is_live().then(|| (room, state.clone()))
+    }) else {
         return Err("你关注的房间这会儿都没在播。".to_string());
     };
-    let state = picked.state.clone().expect("刚刚判过在播");
     let now = util::now_secs();
-    let session =
-        ActivitySession::new(ActivityKind::WatchLive, state.title.clone(), Some(picked.room_id), now);
+    let session = ActivitySession::new(
+        ActivityKind::WatchLive,
+        state.title.clone(),
+        Some(picked.room_id),
+        now,
+    );
     let line = session.describe_line();
     let handover = with_store(|store| {
         let previous = store.current.replace(session);
@@ -322,7 +325,11 @@ pub(crate) fn begin_watch_live() -> Result<String, String> {
     }
     info!(room_id = picked.room_id, title = %state.title, "activity: 开始看直播");
     crate::mind::push_acted(format!("看起了直播：{}（{}）", state.brief(), picked.name));
-    Ok(format!("开始看：{line}（{} 的直播间，{}）。", picked.name, state.brief()))
+    Ok(format!(
+        "开始看：{line}（{} 的直播间，{}）。",
+        picked.name,
+        state.brief()
+    ))
 }
 
 /// 收尾手上正在做的事

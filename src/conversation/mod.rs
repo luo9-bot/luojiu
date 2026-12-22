@@ -66,6 +66,7 @@ pub(crate) fn handle_group_msg(
     nickname: Option<&str>,
     card: Option<&str>,
     msg: &str,
+    arrived_at_ms: u64,
 ) {
     let trimmed = msg.trim();
     info!(user_id, group_id, content = trimmed, "recv: group msg");
@@ -261,7 +262,16 @@ pub(crate) fn handle_group_msg(
         entry_id,
         &perceived,
     );
-    batches(|b| b.append(group_id, user_id, message_id, trimmed, entry_id, urgent));
+    batches(|b| {
+        b.append_at(
+            (group_id, user_id),
+            message_id,
+            trimmed,
+            entry_id,
+            urgent,
+            arrived_at_ms,
+        )
+    });
 }
 
 pub(crate) fn handle_private_msg(
@@ -270,6 +280,7 @@ pub(crate) fn handle_private_msg(
     nickname: Option<&str>,
     card: Option<&str>,
     msg: &str,
+    arrived_at_ms: u64,
 ) {
     let trimmed = msg.trim();
     info!(user_id, content = trimmed, "recv: private msg");
@@ -413,7 +424,9 @@ pub(crate) fn handle_private_msg(
             0,
             &perceived,
         );
-        batches(|b| b.append(0, user_id, message_id, trimmed, 0, false));
+        batches(|b| {
+            b.append_at((0, user_id), message_id, trimmed, 0, false, arrived_at_ms)
+        });
     }
 }
 

@@ -281,3 +281,15 @@ pub(super) fn default_association_jump_probability() -> f32 {
 pub(super) fn default_speak_gate() -> f32 {
     crate::mind::social::DEFAULT_SPEAK_GATE
 }
+pub(super) fn default_speech_base_url() -> String {
+    "https://api.openai.com/v1".into()
+}
+pub(super) fn default_speech_model() -> String {
+    "whisper-1".into()
+}
+pub(super) fn default_speech_timeout() -> u64 {
+    45
+}
+pub(super) fn default_speech_max_audio_bytes() -> usize {
+    20 * 1024 * 1024
+}

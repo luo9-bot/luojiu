@@ -145,7 +145,12 @@ pub(super) fn do_activity_tool() -> Tool {
 }
 
 pub(super) fn execute_do_activity(args: &serde_json::Value) -> ToolOutcome {
-    match args.get("action").and_then(|value| value.as_str()).unwrap_or("").trim() {
+    match args
+        .get("action")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .trim()
+    {
         "stop" => ToolOutcome::Continue(match crate::activity::stop() {
             Some(text) => text,
             None => "你手上本来就没有在做的事。".into(),

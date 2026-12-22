@@ -171,7 +171,8 @@ mod tests {
     /// 插件线程必须继承插件订阅：否则日志会静默回落到宿主订阅、进不了插件日志文件。
     #[test]
     fn spawned_threads_inherit_the_plugin_subscription() {
-        let enabled = spawn(|| tracing::enabled!(tracing::Level::INFO))
+        // 本地日志可能被配置为 error 级别；检查最低仍启用的级别，避免测试依赖用户配置。
+        let enabled = spawn(|| tracing::enabled!(tracing::Level::ERROR))
             .join()
             .expect("插件线程不应 panic");
         assert!(enabled, "spawn 出来的线程必须能写到插件自己的日志管线");

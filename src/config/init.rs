@@ -213,6 +213,25 @@ fn check_self_qq(config: &mut Config, data_path: &std::path::Path) {
     }
 }
 
+fn load_all() {
+    let mem_count = crate::memory::load_user_count();
+    let emo_count = crate::emotion::user_count();
+    let wm_groups = crate::working_memory::group_count();
+    let (archive_wm, archive_lt) = crate::archive::stats();
+    let block_count = crate::db::db().blocked_count().unwrap_or(0);
+
+    debug!(
+        path = ?super::data_dir(),
+        users = mem_count,
+        emotions = emo_count,
+        wm_groups,
+        blocked = block_count,
+        archive_wm,
+        archive_lt,
+        "data loaded"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,23 +250,4 @@ mod tests {
         assert!(!DEFAULT_PROMPT_TXT.contains("AI 助手"));
         assert!(DEFAULT_PROMPT_TXT.contains("活生生"));
     }
-}
-
-fn load_all() {
-    let mem_count = crate::memory::load_user_count();
-    let emo_count = crate::emotion::user_count();
-    let wm_groups = crate::working_memory::group_count();
-    let (archive_wm, archive_lt) = crate::archive::stats();
-    let block_count = crate::db::db().blocked_count().unwrap_or(0);
-
-    debug!(
-        path = ?super::data_dir(),
-        users = mem_count,
-        emotions = emo_count,
-        wm_groups,
-        blocked = block_count,
-        archive_wm,
-        archive_lt,
-        "data loaded"
-    );
 }

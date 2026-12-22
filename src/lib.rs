@@ -55,6 +55,7 @@ pub(crate) mod schedule;
 pub(crate) mod sender;
 pub(crate) mod shutdown;
 pub(crate) mod social_battery;
+pub(crate) mod speech;
 pub(crate) mod state;
 pub(crate) mod sticker;
 pub(crate) mod tracking;
@@ -331,6 +332,7 @@ fn run_plugin() {
 
     // 初始化消息处理队列（串行化处理，避免并发混乱）
     init_message_queue();
+    speech::init();
 
     // NapCat 通知（被戳……）：主循环只转交，解析与回戳都在这个线程上
     notice::start();
@@ -477,25 +479,54 @@ fn run_plugin() {
             && let Some(BusPayload::Message(msg)) = BusPayload::parse(&json)
         {
             extension::dispatch_event(&json);
+            let arrived_at_ms = util::now_millis();
             match msg.message_type {
                 MsgType::Group => {
-                    conversation::handle_group_msg(
-                        msg.group_id.unwrap_or(0),
+                    let group_id = msg.group_id.unwrap_or(0);
+                    let message_id = msg.onebot_message_id().unwrap_or(0);
+                    let nickname = msg.sender.as_ref().map(|s| s.nickname.as_str());
+                    let card = msg.sender.as_ref().map(|s| s.card.as_str());
+                    if !speech::handoff_group(
+                        group_id,
                         msg.user_id,
-                        msg.onebot_message_id().unwrap_or(0),
-                        msg.sender.as_ref().map(|s| s.nickname.as_str()),
-                        msg.sender.as_ref().map(|s| s.card.as_str()),
+                        message_id,
+                        nickname,
+                        card,
                         &msg.message,
-                    );
+                        arrived_at_ms,
+                    ) {
+                        conversation::handle_group_msg(
+                            group_id,
+                            msg.user_id,
+                            message_id,
+                            nickname,
+                            card,
+                            &msg.message,
+                            arrived_at_ms,
+                        );
+                    }
                 }
                 MsgType::Private => {
-                    conversation::handle_private_msg(
+                    let message_id = msg.onebot_message_id().unwrap_or(0);
+                    let nickname = msg.sender.as_ref().map(|s| s.nickname.as_str());
+                    let card = msg.sender.as_ref().map(|s| s.card.as_str());
+                    if !speech::handoff_private(
                         msg.user_id,
-                        msg.onebot_message_id().unwrap_or(0),
-                        msg.sender.as_ref().map(|s| s.nickname.as_str()),
-                        msg.sender.as_ref().map(|s| s.card.as_str()),
+                        message_id,
+                        nickname,
+                        card,
                         &msg.message,
-                    );
+                        arrived_at_ms,
+                    ) {
+                        conversation::handle_private_msg(
+                            msg.user_id,
+                            message_id,
+                            nickname,
+                            card,
+                            &msg.message,
+                            arrived_at_ms,
+                        );
+                    }
                 }
                 _ => {}
             }
@@ -517,6 +548,7 @@ fn run_plugin() {
 
         // 已被撤回的话先从批次里摘掉，再判断"这段话说完了"
         conversation::batch::retract_recalled();
+        speech::drain_ready();
         conversation::batch::process_expired_batches();
 
         // 周期性维护：这里只做判定与投递，维护本身在后台线程

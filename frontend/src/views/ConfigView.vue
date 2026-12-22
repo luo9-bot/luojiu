@@ -206,6 +206,16 @@ const sections = [
       { key: 'vision.memory_images', label: '图片描述写入记忆', type: 'bool' },
     ]
   },
+  { id: 'speech', label: 'ASR 提供器', color: 'var(--info)',
+    fields: [
+      { key: 'speech.enabled', label: '启用 ASR', type: 'bool' },
+      { key: 'speech.api_key', label: 'ASR API 密钥', type: 'string' },
+      { key: 'speech.base_url', label: 'ASR API 地址', type: 'string' },
+      { key: 'speech.model', label: 'ASR 模型', type: 'string' },
+      { key: 'speech.timeout_secs', label: '请求超时(秒)', type: 'number' },
+      { key: 'speech.max_audio_bytes', label: '音频大小上限(字节)', type: 'number' },
+    ]
+  },
   { id: 'search', label: '联网搜索', color: 'var(--info)',
     fields: [
       { key: 'search.enabled', label: '启用搜索工具', type: 'bool' },

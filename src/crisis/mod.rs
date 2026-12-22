@@ -285,8 +285,10 @@ mod tests {
 
     #[test]
     fn confirmed_mild_respects_intervention_cooldown() {
-        let mut state = EmotionState::default();
-        state.last_crisis_intervention = 10_000 - MILD_INTERVENTION_COOLDOWN;
+        let mut state = EmotionState {
+            last_crisis_intervention: 10_000 - MILD_INTERVENTION_COOLDOWN,
+            ..EmotionState::default()
+        };
         let now = 10_000;
         assert!(apply_level(7, &mut state, CrisisLevel::Mild, now));
         assert_eq!(state.crisis_level, CrisisLevel::Mild);
@@ -299,9 +301,11 @@ mod tests {
 
     #[test]
     fn clean_messages_downgrade_after_cooldown() {
-        let mut state = EmotionState::default();
-        state.crisis_level = CrisisLevel::Mild;
-        state.last_crisis_detected = 1_000;
+        let mut state = EmotionState {
+            crisis_level: CrisisLevel::Mild,
+            last_crisis_detected: 1_000,
+            ..EmotionState::default()
+        };
         let now = 1_000 + MILD_COOLDOWN;
         (0..MILD_CLEAN_MSG).for_each(|_| {
             assert!(!apply_level(7, &mut state, CrisisLevel::None, now));

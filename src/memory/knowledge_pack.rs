@@ -42,6 +42,14 @@ pub(crate) struct SessionScope {
     pub group_id: u64,
 }
 
+struct ParagraphLocation {
+    pack_id: String,
+    pack_version: String,
+    document_id: String,
+    paragraph_index: usize,
+    paragraphs: Arc<Vec<String>>,
+}
+
 fn pack_dir() -> PathBuf {
     crate::config::data_dir().join("knowledge_packs")
 }
@@ -193,10 +201,7 @@ pub(crate) fn search(
         .collect();
 
     let mut documents = Vec::new();
-    let mut locations: HashMap<
-        String,
-        (String, String, String, usize, Arc<Vec<String>>),
-    > = HashMap::new();
+    let mut locations: HashMap<String, ParagraphLocation> = HashMap::new();
 
     for pack in packs {
         for document in pack.documents {
@@ -206,13 +211,13 @@ pub(crate) fn search(
                 documents.push((key.clone(), paragraph.clone()));
                 locations.insert(
                     key,
-                    (
-                        pack.id.clone(),
-                        pack.version.clone(),
-                        document.id.clone(),
-                        index,
-                        Arc::clone(&paragraphs),
-                    ),
+                    ParagraphLocation {
+                        pack_id: pack.id.clone(),
+                        pack_version: pack.version.clone(),
+                        document_id: document.id.clone(),
+                        paragraph_index: index,
+                        paragraphs: Arc::clone(&paragraphs),
+                    },
                 );
             }
         }
@@ -221,8 +226,7 @@ pub(crate) fn search(
     crate::memory::retrieval::bm25::search(query, &documents, top_k)
         .into_iter()
         .filter_map(|hit| {
-            let (source_id, pack_version, document_id, paragraph_index, paragraphs) =
-                locations.get(&hit.id)?;
+            let location = locations.get(&hit.id)?;
             let content = documents
                 .iter()
                 .find(|(id, _)| id == &hit.id)
@@ -230,14 +234,14 @@ pub(crate) fn search(
             Some(serde_json::json!({
                 "content": content,
                 "score": hit.score,
-                "source_id": source_id,
-                "pack_version": pack_version,
-                "document_id": document_id,
-                "paragraph_index": paragraph_index,
-                "previous_paragraph": paragraph_index
+                "source_id": &location.pack_id,
+                "pack_version": &location.pack_version,
+                "document_id": &location.document_id,
+                "paragraph_index": location.paragraph_index,
+                "previous_paragraph": location.paragraph_index
                     .checked_sub(1)
-                    .and_then(|index| paragraphs.get(index)),
-                "next_paragraph": paragraphs.get(paragraph_index + 1),
+                    .and_then(|index| location.paragraphs.get(index)),
+                "next_paragraph": location.paragraphs.get(location.paragraph_index + 1),
             }))
         })
         .collect()
@@ -289,10 +293,10 @@ fn sha256_hex(input: &[u8]) -> String {
         0x6a09e667u32, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
         0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
     ];
-    for chunk in data.chunks_exact(64) {
+    for chunk in data.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
-        for (index, word) in chunk.chunks_exact(4).enumerate() {
-            w[index] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        for (index, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[index] = u32::from_be_bytes(*word);
         }
         for index in 16..64 {
             let x = w[index - 15];

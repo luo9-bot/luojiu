@@ -174,8 +174,7 @@ pub(crate) fn live_brief() -> Vec<LiveBrief> {
         .map(|room| LiveBrief {
             room_id: room.room_id,
             name: room_display_name(&room.name, room.room_id),
-            state: cache
-                .and_then(|c| c.rooms.get(&room.room_id.to_string()).cloned()),
+            state: cache.and_then(|c| c.rooms.get(&room.room_id.to_string()).cloned()),
         })
         .collect()
 }
@@ -447,7 +446,11 @@ fn poll_once() {
             let fresh = if item.batch.is_empty() {
                 Vec::new()
             } else {
-                take_unseen(cache.seen.entry(key.clone()).or_default(), &item.batch, SEEN_CAP)
+                take_unseen(
+                    cache.seen.entry(key.clone()).or_default(),
+                    &item.batch,
+                    SEEN_CAP,
+                )
             };
             let prev = cache.rooms.insert(key, item.state.clone());
             pending.push(Pending {
