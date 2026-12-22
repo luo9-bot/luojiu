@@ -343,6 +343,11 @@ pub(crate) fn speak_private(
     history: &[(String, String)],
     extra_system: Option<&str>,
 ) -> VoiceAction {
+    let history = crate::conversation::budget::newest_within(
+        history,
+        config::get().conversation.history_token_budget,
+        |(_, content)| content,
+    );
     let cfg = config::get();
     let involved = [user_id];
     let identity = crate::mind::self_model::identity_text();
