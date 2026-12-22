@@ -2,6 +2,7 @@ pub(crate) mod cognitive_biases;
 pub(crate) mod embedding;
 mod extract;
 pub(crate) mod graph;
+pub(crate) mod knowledge_pack;
 mod operations;
 pub(crate) mod ops_log;
 pub(crate) mod retrieval;
