@@ -76,7 +76,7 @@ pub(crate) fn handle_memory(
                 return err(400, "invalid user_id");
             };
             if let Some(index) = segs.get(1).and_then(|s| s.parse::<usize>().ok()) {
-                let action = match parse_json(body) { Ok(value) => value.get("action").and_then(|v| v.as_str()).unwrap_or("").to_string(), Err(error) => return err(400, &error) };
+                let action = match parse_json::<serde_json::Value>(body) { Ok(value) => value.get("action").and_then(|v| v.as_str()).unwrap_or("").to_string(), Err(error) => return err(400, &error) };
                 return match crate::memory::change_lifecycle(uid, index, &action) { Ok(message) => ok(serde_json::json!({"ok": true, "message": message})), Err(message) => err(400, message) };
             }
             let body_val: serde_json::Value = match parse_json(body) {
