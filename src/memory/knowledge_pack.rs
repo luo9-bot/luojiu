@@ -457,7 +457,7 @@ mod tests {
         let original = pack(Visibility::Public);
         let bytes = bundle_bytes(&original).unwrap();
         let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        value["payload"]["title"] = serde_json::json!("tampered");
+        value["payload"]["documents"][0]["paragraphs"][0] = serde_json::json!("tampered");
         let tampered = serde_json::to_vec(&value).unwrap();
         assert!(parse_bundle(&tampered).unwrap_err().contains("SHA-256"));
 
