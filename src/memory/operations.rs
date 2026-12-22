@@ -171,7 +171,7 @@ pub(crate) fn add_with_impact(
         if let Some(existing) = mem
             .entries
             .iter_mut()
-            .find(|e| same_memory_content(&e.content, content))
+            .find(|e| !matches!(e.lifecycle, super::store::MemoryLifecycle::Frozen | super::store::MemoryLifecycle::Trashed) && same_memory_content(&e.content, content))
         {
             touch_entry(existing, importance);
             crate::memory::store::save_user_memory(user_id, &mem);
