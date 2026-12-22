@@ -31,12 +31,15 @@ fn pack_dir() -> PathBuf { crate::config::data_dir().join("knowledge_packs") }
 fn valid_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 64 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
+fn valid_version(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 64 && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+'))
+}
 fn pack_path(id: &str, version: &str) -> PathBuf { pack_dir().join(format!("{id}__{version}.json")) }
 
 impl KnowledgePack {
     pub(crate) fn validate(&self) -> Result<(), String> {
         if self.schema_version != SCHEMA_VERSION { return Err("unsupported schema_version".into()); }
-        if !valid_id(&self.id) || !valid_id(&self.version) { return Err("id/version must use 1-64 ASCII letters, digits, '-' or '_'".into()); }
+        if !valid_id(&self.id) || !valid_version(&self.version) { return Err("id/version must use 1-64 ASCII letters, digits, '-' or '_'".into()); }
         if self.title.trim().is_empty() || self.title.len() > 256 { return Err("title must contain 1-256 bytes".into()); }
         if self.documents.is_empty() || self.documents.len() > MAX_DOCUMENTS { return Err("documents count out of range".into()); }
         let mut ids = HashSet::new();
@@ -67,7 +70,7 @@ pub(crate) fn import_json(bytes: &[u8]) -> Result<KnowledgePack, String> {
 }
 
 pub(crate) fn remove(id: &str, version: &str) -> Result<(), String> {
-    if !valid_id(id) || !valid_id(version) {
+    if !valid_id(id) || !valid_version(version) {
         return Err("invalid pack id/version".into());
     }
     let path = pack_path(id, version);
@@ -136,6 +139,7 @@ pub(crate) fn search(query: &str, scope: SessionScope, versions: Option<&HashSet
 mod tests {
     use super::*;
     fn pack(visibility: Visibility) -> KnowledgePack { KnowledgePack { schema_version: 1, id: "manual".into(), version: "1_0".into(), title: "Manual".into(), visibility, documents: vec![Document { id: "intro".into(), title: "Intro".into(), paragraphs: vec!["第一段内容".into(), "第二段内容".into()] }] } }
+    #[test] fn accepts_semver_pack_versions() { let mut p = pack(Visibility::Public); p.version = "1.5.0+build.2".into(); assert!(p.validate().is_ok()); }
     #[test] fn rejects_unsupported_schema() { let mut p = pack(Visibility::Public); p.schema_version = 9; assert!(p.validate().is_err()); }
     #[test] fn rejects_duplicate_document_ids() { let mut p = pack(Visibility::Public); p.documents.push(p.documents[0].clone()); assert!(p.validate().is_err()); }
     #[test] fn visibility_is_scoped_to_current_session() { let scope = SessionScope { user_id: 7, group_id: 9 }; assert!(visible(&Visibility::User { user_id: 7 }, scope)); assert!(!visible(&Visibility::User { user_id: 8 }, scope)); assert!(!visible(&Visibility::Group { group_id: 8 }, scope)); assert!(visible(&Visibility::Group { group_id: 9 }, scope)); }
