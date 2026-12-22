@@ -100,7 +100,7 @@ pub(crate) fn run_forgetting_scan() {
 
         for entry in &mut new_entries {
             // 只对Normal重要性的记忆进行遗忘
-            if matches!(entry.importance, crate::memory::Importance::Normal)
+            if entry.lifecycle != crate::memory::store::MemoryLifecycle::Protected && matches!(entry.importance, crate::memory::Importance::Normal)
                 && fastrand::f32() < forgetting_rate
             {
                 // 降级为Normal但标记为更低的access_count（相当于降权）
