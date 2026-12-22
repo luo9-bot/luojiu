@@ -8,6 +8,13 @@ pub(crate) fn handle_knowledge_packs(method: &Method, segs: &[&str], body: &[u8]
             let packs = crate::memory::knowledge_pack::list();
             ok(serde_json::json!({"packs": packs}))
         }
+        Method::Delete if segs.len() == 2 => {
+            match crate::memory::knowledge_pack::remove(segs[0], segs[1]) {
+                Ok(()) => ok(serde_json::json!({"ok": true})),
+                Err(error) if error == "knowledge pack not found" => err(404, &error),
+                Err(error) => err(400, &error),
+            }
+        }
         Method::Post if segs.first() == Some(&"search") => {
             #[derive(serde::Deserialize)]
             struct SearchRequest { query: String, user_id: u64, #[serde(default)] group_id: u64, #[serde(default)] versions: Option<Vec<String>>, #[serde(default = "default_top_k")] top_k: usize }
