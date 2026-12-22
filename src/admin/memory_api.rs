@@ -95,10 +95,12 @@ pub(crate) fn handle_memory(
                 Err(_) => return err(400, "invalid importance"),
             };
             let now = crate::util::now_secs();
-            let mut mem = store::load_user_memory(uid);
-            mem.entries.push(MemoryEntry::new(content, importance, now, None));
-            store::save_user_memory(uid, &mem);
-            ok(serde_json::json!({"ok": true}))
+            match store::update_user_memory(uid, |mem| {
+                mem.entries.push(MemoryEntry::new(content, importance, now, None));
+            }) {
+                Ok(()) => ok(serde_json::json!({"ok": true})),
+                Err(error) => err(500, &error),
+            }
         }
         Method::Delete => {
             let Some(uid) = segs.first().and_then(|s| s.parse::<u64>().ok()) else {
@@ -107,13 +109,18 @@ pub(crate) fn handle_memory(
             let Some(idx) = segs.get(1).and_then(|s| s.parse::<usize>().ok()) else {
                 return err(400, "index required");
             };
-            let mut mem = store::load_user_memory(uid);
-            if idx >= mem.entries.len() {
-                return err(404, "index out of range");
+            match store::update_user_memory(uid, |mem| {
+                if idx < mem.entries.len() {
+                    mem.entries.remove(idx);
+                    true
+                } else {
+                    false
+                }
+            }) {
+                Ok(true) => ok(serde_json::json!({"ok": true})),
+                Ok(false) => err(404, "index out of range"),
+                Err(error) => err(500, &error),
             }
-            mem.entries.remove(idx);
-            store::save_user_memory(uid, &mem);
-            ok(serde_json::json!({"ok": true}))
         }
         _ => err(405, "method not allowed"),
     }
