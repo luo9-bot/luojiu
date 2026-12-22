@@ -48,18 +48,19 @@ const PENDING_MAX: usize = 256;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct MessageRef {
     pub(crate) group_id: u64,
-    pub(crate) message_id: u64,
+    /// OneBot 消息号。NapCat 的消息号是有符号 32 位整数，会出现负数；0 表示没有
+    pub(crate) message_id: i64,
 }
 
 impl MessageRef {
-    pub(crate) fn group(group_id: u64, message_id: u64) -> Self {
+    pub(crate) fn group(group_id: u64, message_id: i64) -> Self {
         Self {
             group_id,
             message_id,
         }
     }
 
-    pub(crate) fn private(message_id: u64) -> Self {
+    pub(crate) fn private(message_id: i64) -> Self {
         Self {
             group_id: 0,
             message_id,
@@ -76,7 +77,7 @@ pub(crate) struct Recalled {
 
 impl Recalled {
     /// 批次里的这一行是不是被撤回的那条
-    pub(crate) fn matches(&self, group_id: u64, user_id: u64, message_id: u64) -> bool {
+    pub(crate) fn matches(&self, group_id: u64, user_id: u64, message_id: i64) -> bool {
         if self.message.message_id != message_id {
             return false;
         }

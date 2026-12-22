@@ -54,7 +54,7 @@ fn lock_conversation(key: u64) -> MutexGuard<'static, ()> {
 }
 
 /// 群消息的实际载荷：带引用时在前面接上引用段
-fn group_payload(text: &str, quote: Option<u64>) -> String {
+fn group_payload(text: &str, quote: Option<i64>) -> String {
     match quote {
         Some(message_id) => format!("[CQ:reply,id={message_id}]{text}"),
         None => text.to_string(),
@@ -64,7 +64,7 @@ fn group_payload(text: &str, quote: Option<u64>) -> String {
 /// 底层发送：发送单条原始消息（不分割、无延迟）
 ///
 /// `quote` 只对群消息生效；工作记忆里记的仍是她说的话本身。
-fn raw_send_msg(group_id: u64, user_id: u64, text: &str, quote: Option<u64>) {
+fn raw_send_msg(group_id: u64, user_id: u64, text: &str, quote: Option<i64>) {
     if group_id > 0 {
         info!(group_id, user_id, content = text, ?quote, "send: group msg");
         let msg = crate::util::to_c_string(group_payload(text, quote));
@@ -111,7 +111,7 @@ pub(crate) fn send_with_typing(
     user_id: u64,
     reply: &str,
     incoming: &str,
-    quote: Option<u64>,
+    quote: Option<i64>,
 ) {
     let _guard = lock_conversation(conversation_key(group_id, user_id));
     let cfg = config::get();
@@ -186,7 +186,7 @@ pub(crate) fn safe_send_quoting(
     user_id: u64,
     reply: &str,
     incoming: &str,
-    quote: Option<u64>,
+    quote: Option<i64>,
 ) -> bool {
     let cleaned = clean_reply(reply);
     let cfg = config::get();
@@ -213,7 +213,7 @@ fn spawn_typed_send(
     user_id: u64,
     reply: String,
     incoming: String,
-    quote: Option<u64>,
+    quote: Option<i64>,
 ) {
     crate::logging::spawn(move || {
         send_with_typing(group_id, user_id, &reply, &incoming, quote);
@@ -249,5 +249,7 @@ mod tests {
     fn quote_is_prefixed_as_cq_segment() {
         assert_eq!(group_payload("好呀", Some(42)), "[CQ:reply,id=42]好呀");
         assert_eq!(group_payload("好呀", None), "好呀");
+        // NapCat 的消息号会是负数，原样写进引用段
+        assert_eq!(group_payload("好呀", Some(-7)), "[CQ:reply,id=-7]好呀");
     }
 }

@@ -44,8 +44,8 @@ fn record_security_outcome(
 
 /// 记忆/留档路径里的引用查询：说话人先用 QQ 号，不在主循环里查档案；
 /// 最终给模型的感知由 `observe` 用她认得的名字重新渲染。
-fn quote_lookup(group_id: u64) -> impl Fn(u64) -> Option<perception::QuotedMessage> {
-    move |id| {
+fn quote_lookup(group_id: u64) -> impl Fn(i64) -> Option<perception::QuotedMessage> {
+    move |id: i64| {
         let message = if group_id > 0 {
             crate::recall::MessageRef::group(group_id, id)
         } else {
@@ -62,7 +62,7 @@ fn quote_lookup(group_id: u64) -> impl Fn(u64) -> Option<perception::QuotedMessa
 pub(crate) fn handle_group_msg(
     group_id: u64,
     user_id: u64,
-    message_id: u64,
+    message_id: i64,
     nickname: Option<&str>,
     card: Option<&str>,
     msg: &str,
@@ -266,7 +266,7 @@ pub(crate) fn handle_group_msg(
 
 pub(crate) fn handle_private_msg(
     user_id: u64,
-    message_id: u64,
+    message_id: i64,
     nickname: Option<&str>,
     card: Option<&str>,
     msg: &str,

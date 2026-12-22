@@ -9,7 +9,7 @@ use super::handler::GroupBatch;
 /// 本批里可引用的那句话：主要对象最后一条带消息号的发言
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct QuoteCandidate {
-    message_id: u64,
+    message_id: i64,
     /// 同批里在它之后到达的别人的消息条数
     behind_in_batch: u32,
 }
@@ -43,7 +43,7 @@ impl QuoteCandidate {
     }
 
     /// 隔得够远就返回要引用的消息号；`threshold` 为 0 表示从不引用
-    pub(crate) fn resolve(self, arrived_while_thinking: u32, threshold: u32) -> Option<u64> {
+    pub(crate) fn resolve(self, arrived_while_thinking: u32, threshold: u32) -> Option<i64> {
         let behind = self.behind_in_batch.saturating_add(arrived_while_thinking);
         (threshold > 0 && behind >= threshold).then_some(self.message_id)
     }
@@ -54,7 +54,7 @@ mod tests {
     use super::*;
     use crate::state::TakenBatch;
 
-    fn batch(user_id: u64, lines: &[(u64, u64)]) -> GroupBatch {
+    fn batch(user_id: u64, lines: &[(i64, u64)]) -> GroupBatch {
         GroupBatch {
             group_id: 1,
             user_id,
@@ -78,6 +78,13 @@ mod tests {
         assert_eq!(candidate.resolve(0, 2), Some(12));
         assert_eq!(candidate.resolve(0, 3), None);
         assert_eq!(candidate.resolve(1, 3), Some(12));
+    }
+
+    #[test]
+    fn negative_message_ids_are_quotable() {
+        let batches = [batch(7, &[(-11, 100)]), batch(8, &[(21, 150)])];
+        let candidate = QuoteCandidate::find(&batches, 7).expect("负数消息号也应可引用");
+        assert_eq!(candidate.resolve(0, 1), Some(-11));
     }
 
     #[test]

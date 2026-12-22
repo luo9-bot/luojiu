@@ -232,7 +232,7 @@ pub(crate) fn perceive_batch_message(
         spawn_memory_caption(user_id, group_id, read.images.clone(), entry_ids.to_vec());
     }
     // 归一富文本：@ 还原成人名，转义解码，markup 剥掉；引用回复接回本群那一条
-    let quoted = |id: u64| {
+    let quoted = |id: i64| {
         let (owner, text) =
             crate::recall::quoted(crate::recall::MessageRef::group(group_id, id))?;
         Some(crate::conversation::perception::QuotedMessage {
@@ -267,7 +267,7 @@ pub(crate) fn perceive_private_message(user_id: u64, message: &str) -> Perceived
         spawn_memory_caption(user_id, 0, read.images.clone(), Vec::new());
     }
     // 私聊此前没走归一：markdown、@ 与消息段原样进了 prompt。群聊怎么读，私聊就怎么读。
-    let quoted = |id: u64| {
+    let quoted = |id: i64| {
         let (owner, text) = crate::recall::quoted(crate::recall::MessageRef::private(id))?;
         Some(crate::conversation::perception::QuotedMessage {
             sender: resolve_name(owner, 0).unwrap_or_else(|| format!("QQ{owner}")),
