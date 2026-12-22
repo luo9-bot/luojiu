@@ -171,9 +171,11 @@ pub(crate) fn add_with_impact(
         if let Some(existing) = mem
             .entries
             .iter_mut()
-            .find(|e| !matches!(e.lifecycle, super::store::MemoryLifecycle::Frozen | super::store::MemoryLifecycle::Trashed) && same_memory_content(&e.content, content))
+            .find(|e| same_memory_content(&e.content, content))
         {
-            touch_entry(existing, importance);
+            if !matches!(existing.lifecycle, super::store::MemoryLifecycle::Frozen | super::store::MemoryLifecycle::Trashed) {
+                touch_entry(existing, importance);
+            }
             crate::memory::store::save_user_memory(user_id, &mem);
             debug!(user_id, content = %content_preview, "memory: updated existing (global)");
             info!(user_id, content = %content_preview, "memory: saved to JSON (update, global)");
@@ -190,7 +192,9 @@ pub(crate) fn add_with_impact(
             .iter_mut()
             .find(|e| same_memory_content(&e.content, content))
         {
-            touch_entry(existing, importance);
+            if !matches!(existing.lifecycle, super::store::MemoryLifecycle::Frozen | super::store::MemoryLifecycle::Trashed) {
+                touch_entry(existing, importance);
+            }
             crate::memory::store::save_group_user_memory(group_id, user_id, &mem);
             debug!(user_id, group_id, content = %content_preview, "memory: updated existing (group-user)");
             return;
