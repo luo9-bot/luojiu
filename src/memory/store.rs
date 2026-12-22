@@ -199,9 +199,8 @@ mod concurrency_tests {
         let workers = 8usize;
         let writes_per_worker = 16usize;
         let path = std::env::temp_dir().join(format!(
-            "luojiu_memory_concurrency_{}_{}.json",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("test")
+            "luojiu_memory_concurrency_{}.json",
+            std::process::id()
         ));
         let _ = std::fs::remove_file(&path);
 
