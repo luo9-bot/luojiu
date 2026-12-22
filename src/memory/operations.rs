@@ -61,50 +61,77 @@ pub(crate) fn touch_entry(entry: &mut MemoryEntry, importance: Importance) {
 /// 修改单条全局记忆的生命周期。
 pub(crate) fn change_lifecycle(user_id: u64, index: usize, action: &str) -> Result<&'static str, &'static str> {
     use super::store::MemoryLifecycle;
-    let mut memory = crate::memory::store::load_user_memory(user_id);
-    if index >= memory.entries.len() { return Err("记忆索引不存在"); }
 
-    if action == "purge" {
-        if memory.entries[index].lifecycle != MemoryLifecycle::Trashed {
-            return Err("只能永久清除回收站中的记忆");
+    let outcome = crate::memory::store::update_user_memory(user_id, |memory| {
+        if index >= memory.entries.len() {
+            return Err("记忆索引不存在");
         }
-        let removed = memory.entries.remove(index);
-        crate::memory::vector_store::remove_vector(&removed.content);
-        let removed_content = removed.content.clone();
-        crate::memory::store::save_user_memory(user_id, &memory);
-        super::ops_log::record("purge", user_id, 0, &removed_content, "normal", "永久清除回收站记忆");
-        return Ok("已永久清除");
+
+        if action == "purge" {
+            if memory.entries[index].lifecycle != MemoryLifecycle::Trashed {
+                return Err("只能永久清除回收站中的记忆");
+            }
+            let removed = memory.entries.remove(index);
+            return Ok(("已永久清除", removed.content, true));
+        }
+
+        let entry = &mut memory.entries[index];
+        let result = match action {
+            "freeze" => {
+                if entry.lifecycle == MemoryLifecycle::Trashed {
+                    return Err("回收站中的记忆不能冻结");
+                }
+                entry.lifecycle = MemoryLifecycle::Frozen;
+                "已冻结：暂停自动检索与强化"
+            }
+            "protect" => {
+                if entry.lifecycle == MemoryLifecycle::Trashed {
+                    return Err("回收站中的记忆不能保护");
+                }
+                entry.lifecycle = MemoryLifecycle::Protected;
+                "已保护：保留并允许正常检索"
+            }
+            "activate" => {
+                if entry.lifecycle == MemoryLifecycle::Trashed {
+                    return Err("请先恢复回收站中的记忆");
+                }
+                entry.lifecycle = MemoryLifecycle::Active;
+                "已恢复为活动记忆"
+            }
+            "trash" => {
+                entry.lifecycle = MemoryLifecycle::Trashed;
+                "已移入回收站：可恢复"
+            }
+            "restore" => {
+                if entry.lifecycle != MemoryLifecycle::Trashed {
+                    return Err("该记忆不在回收站中");
+                }
+                entry.lifecycle = MemoryLifecycle::Active;
+                "已从回收站恢复"
+            }
+            _ => return Err("不支持的生命周期操作"),
+        };
+        Ok((result, entry.content.clone(), false))
+    });
+
+    match outcome {
+        Ok(Ok((message, content, purged))) => {
+            if purged {
+                crate::memory::vector_store::remove_vector(&content);
+            }
+            super::ops_log::record(
+                if purged { "purge" } else { "lifecycle" },
+                user_id,
+                0,
+                &content,
+                action,
+                message,
+            );
+            Ok(message)
+        }
+        Ok(Err(error)) => Err(error),
+        Err(_) => Err("记忆持久化失败"),
     }
-
-    let entry = &mut memory.entries[index];
-    let result = match action {
-        "freeze" => {
-            if entry.lifecycle == MemoryLifecycle::Trashed { return Err("回收站中的记忆不能冻结"); }
-            entry.lifecycle = MemoryLifecycle::Frozen;
-            "已冻结：暂停自动检索与强化"
-        }
-        "protect" => {
-            if entry.lifecycle == MemoryLifecycle::Trashed { return Err("回收站中的记忆不能保护"); }
-            entry.lifecycle = MemoryLifecycle::Protected;
-            "已保护：保留并允许正常检索"
-        }
-        "activate" => {
-            if entry.lifecycle == MemoryLifecycle::Trashed { return Err("请先恢复回收站中的记忆"); }
-            entry.lifecycle = MemoryLifecycle::Active;
-            "已恢复为活动记忆"
-        }
-        "trash" => { entry.lifecycle = MemoryLifecycle::Trashed; "已移入回收站：可恢复" }
-        "restore" => {
-            if entry.lifecycle != MemoryLifecycle::Trashed { return Err("该记忆不在回收站中"); }
-            entry.lifecycle = MemoryLifecycle::Active;
-            "已从回收站恢复"
-        }
-        _ => return Err("不支持的生命周期操作"),
-    };
-    let content = entry.content.clone();
-    crate::memory::store::save_user_memory(user_id, &memory);
-    super::ops_log::record("lifecycle", user_id, 0, &content, action, result);
-    Ok(result)
 }
 
 // ── 三层存储 API ────────────────────────────────────────────────
