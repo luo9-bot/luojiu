@@ -186,7 +186,7 @@ pub(crate) fn ai_review_all() {
                                 "normal",
                                 "AI review: removed outdated memory",
                             );
-                            memory.entries.retain(|e| matches!(e.lifecycle, super::store::MemoryLifecycle::Protected | super::store::MemoryLifecycle::Frozen) || !e.content.contains(content));
+                            memory.entries.retain(|e| matches!(e.lifecycle, super::store::MemoryLifecycle::Protected | super::store::MemoryLifecycle::Frozen | super::store::MemoryLifecycle::Trashed) || !e.content.contains(content));
                         }
                     }
                 }
