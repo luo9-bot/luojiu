@@ -60,23 +60,38 @@ pub(crate) fn transcribe_audio_bytes(
         });
     }
 
+    request_transcription(
+        audio,
+        filename,
+        &cfg.base_url,
+        &cfg.api_key,
+        &cfg.model,
+        cfg.timeout_secs,
+    )
+}
+
+fn request_transcription(
+    audio: &[u8],
+    filename: &str,
+    base_url: &str,
+    api_key: &str,
+    model: &str,
+    timeout_secs: u64,
+) -> Result<String, SpeechError> {
     let boundary = format!(
         "luojiu-audio-{}-{}",
         std::process::id(),
         BOUNDARY_SEQUENCE.fetch_add(1, Ordering::Relaxed)
     );
-    let body = multipart_body(&boundary, &cfg.model, audio, filename);
-    let url = format!(
-        "{}/audio/transcriptions",
-        cfg.base_url.trim_end_matches('/')
-    );
+    let body = multipart_body(&boundary, model, audio, filename);
+    let url = format!("{}/audio/transcriptions", base_url.trim_end_matches('/'));
     let agent = crate::util::agent(crate::util::AgentSpec::reading_error_body(
-        cfg.timeout_secs.max(1),
+        timeout_secs.max(1),
     ));
 
     let mut response = agent
         .post(&url)
-        .header("Authorization", &format!("Bearer {}", cfg.api_key))
+        .header("Authorization", &format!("Bearer {api_key}"))
         .header(
             "Content-Type",
             &format!("multipart/form-data; boundary={boundary}"),
@@ -192,6 +207,47 @@ mod tests {
     fn audio_mime_type_is_selected_from_safe_extension() {
         assert_eq!(audio_mime_type("sample.ogg"), "audio/ogg");
         assert_eq!(audio_mime_type("sample.unknown"), "application/octet-stream");
+    }
+
+    #[test]
+    fn provider_sends_bearer_multipart_and_parses_response() {
+        use std::io::Read;
+
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("local server binds");
+        let address = server.server_addr().to_ip().expect("IP address").to_string();
+        let join = std::thread::spawn(move || {
+            let mut request = server.recv().expect("request arrives");
+            let authorization = request.headers().iter()
+                .find(|header| header.field.equiv("Authorization"))
+                .map(|header| header.value.as_str().to_string())
+                .unwrap_or_default();
+            let content_type = request.headers().iter()
+                .find(|header| header.field.equiv("Content-Type"))
+                .map(|header| header.value.as_str().to_string())
+                .unwrap_or_default();
+            let mut body = Vec::new();
+            request.as_reader().read_to_end(&mut body).expect("read request body");
+            let response = tiny_http::Response::from_string(r#"{"text":"recognized words"}"#);
+            request.respond(response).expect("respond");
+            (authorization, content_type, body)
+        });
+
+        let transcript = request_transcription(
+            b"fake-audio",
+            "voice.ogg",
+            &format!("http://{address}/v1"),
+            "test-key",
+            "whisper-test",
+            5,
+        ).expect("transcription succeeds");
+        assert_eq!(transcript, "recognized words");
+        let (authorization, content_type, body) = join.join().expect("server thread finishes");
+        assert_eq!(authorization, "Bearer test-key");
+        assert!(content_type.starts_with("multipart/form-data; boundary="));
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("whisper-test"));
+        assert!(body.contains("filename=\\"voice.ogg\\""));
+        assert!(body.contains("fake-audio"));
     }
 
     #[test]
