@@ -120,6 +120,58 @@ pub(super) fn plan_next_tool() -> Tool {
     }
 }
 
+/// 开始或放下手上的事。
+pub(super) fn do_activity_tool() -> Tool {
+    Tool {
+        tool_type: "function".to_string(),
+        function: crate::ai::FunctionDef {
+            name: "do_activity".to_string(),
+            description: "开始或放下你手上正在做的事。只有真的开始或停下来时才调用；开始后会占用注意力。看直播只能看你关注且此刻真的在播的房间。"
+                .to_string(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["start", "stop"]},
+                    "kind": {
+                        "type": "string",
+                        "enum": ["watch_live", "gaming", "reading", "training", "eating", "working", "outing", "bathing", "sleeping", "other"]
+                    },
+                    "title": {"type": "string", "description": "简短说明具体是什么事"}
+                },
+                "required": ["action"]
+            }),
+        },
+    }
+}
+
+pub(super) fn execute_do_activity(args: &serde_json::Value) -> ToolOutcome {
+    match args.get("action").and_then(|value| value.as_str()).unwrap_or("").trim() {
+        "stop" => ToolOutcome::Continue(match crate::activity::stop() {
+            Some(text) => text,
+            None => "你手上本来就没有在做的事。".into(),
+        }),
+        "start" => {
+            let token = args
+                .get("kind")
+                .and_then(|value| value.as_str())
+                .unwrap_or("other")
+                .trim();
+            let Some(kind) = crate::activity::ActivityKind::from_token(token) else {
+                return ToolOutcome::Continue(
+                    "不认识的活动类型。可用 watch_live、gaming、reading、training、eating、working、outing、bathing、sleeping、other。".into(),
+                );
+            };
+            let title = args
+                .get("title")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .trim();
+            ToolOutcome::Continue(crate::activity::begin(kind, title))
+        }
+        _ => ToolOutcome::Continue("do_activity 需要 action：start 或 stop。".into()),
+    }
+}
+
 pub(super) fn catch_up_tool() -> Tool {
     Tool {
         tool_type: "function".to_string(),
@@ -208,6 +260,7 @@ pub(super) fn voice_tools() -> Vec<Tool> {
         send_sticker_tool(),
         finish_tool(),
         plan_next_tool(),
+        do_activity_tool(),
     ];
     tools.extend(plan_tools());
     tools.extend(crate::extension::tool_defs());
@@ -477,6 +530,7 @@ pub(super) fn execute_tool(
                 .to_string();
             execute_search(&query)
         }
+        "do_activity" => execute_do_activity(args),
         "set_reminder" => {
             let content = args
                 .get("content")
@@ -563,7 +617,7 @@ pub(super) fn execute_tool(
             ToolOutcome::Continue("已记下这个安排。你可以继续说话，或调用 finish。".into())
         }
         _ => ToolOutcome::Continue(
-            "未知工具，可用工具：query_memory、send_sticker、set_reminder、finish、plan_next、check_plan、add_plan、note_progress、finish_plan。".into(),
+            "未知工具，可用工具：query_memory、send_sticker、set_reminder、finish、plan_next、do_activity、check_plan、add_plan、note_progress、finish_plan。".into(),
         ),
     }
 }

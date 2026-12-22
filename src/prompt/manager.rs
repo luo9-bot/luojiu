@@ -698,7 +698,11 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
         };
     }
     vec![
-        tpl!("core_rules", "../../defaults/core_rules.prompt"),
+        tpl!(
+            "core_rules",
+            "../../defaults/core_rules.prompt",
+            PREV_CORE_RULES_BEFORE_ACTIVITY
+        ),
         tpl!(
             "voice",
             "../../defaults/voice.prompt",
@@ -742,6 +746,10 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
         ),
     ]
 }
+
+/// 活动与真实世界规则加入前的内置版本。
+const PREV_CORE_RULES_BEFORE_ACTIVITY: &str =
+    include_str!("../../defaults/legacy/core_rules.pre-activity.prompt");
 
 /// 上一版内置 `voice.prompt`（"发言守门"加固之前）
 ///

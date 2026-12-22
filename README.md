@@ -225,6 +225,25 @@ NapCat 的 `luo9_request` 主题接进同一条感官：有人加她、有人邀
   └─ 回复效果记录（reply_effect）与人物事实回写
 ```
 
+### 活动与真实世界输入
+
+她通过 `do_activity` 工具开始或结束手上的事。活动会占用注意力，影响回复节奏；
+到期或停止时会把实际经历写入感官。看直播只会绑定当前正在直播的关注房间。
+
+在配置中填写 `world.live_rooms` 后，后台会按 `world.poll_interval_secs` 巡视直播状态、
+在线人数与弹幕。弹幕、用户名和直播标题经过防注入检查后才会进入提示词；未观看的房间
+只记录机械状态，不把弹幕内容交给她。
+
+```yaml
+world:
+  enabled: true
+  poll_interval_secs: 60
+  announce_group: 0
+  live_rooms:
+    - room_id: 123456
+      name: "主播称呼"
+```
+
 ### 群聊 vs 私聊
 
 | 特性 | 群聊 | 私聊 |

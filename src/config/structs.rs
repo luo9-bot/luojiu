@@ -83,6 +83,9 @@ pub(crate) struct Config {
     /// 人类化行为配置
     #[serde(default)]
     pub humanity: HumanityConfig,
+    /// 她关注的外部直播间
+    #[serde(default)]
+    pub world: WorldConfig,
 }
 
 /// 兜底默认值：与 `config.example.yaml` 保持同一组值
@@ -124,6 +127,7 @@ impl Default for Config {
             auto_start_users: Vec::new(),
             auto_start_groups: Vec::new(),
             humanity: HumanityConfig::default(),
+            world: WorldConfig::default(),
         }
     }
 }
@@ -326,6 +330,48 @@ pub(crate) struct SearchConfig {
     pub api_url: String,
     #[serde(default)]
     pub api_key: String,
+}
+
+/// 真实世界输入配置：她能看到的真实世界（目前是 B 站直播间）
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub(crate) struct WorldConfig {
+    /// 是否巡视关注的直播间
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// 她关注的直播间
+    #[serde(default)]
+    pub live_rooms: Vec<LiveRoomConfig>,
+    /// 巡视节奏（秒，下限 30）
+    #[serde(default = "default_world_poll_interval")]
+    pub poll_interval_secs: u64,
+    /// 开播时允许她主动发言的群（0 表示只写入感官）
+    #[serde(default)]
+    pub announce_group: u64,
+}
+
+/// 一个她关注的直播间
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub(crate) struct LiveRoomConfig {
+    /// B 站直播间号
+    pub room_id: u64,
+    /// 她对主播的称呼
+    #[serde(default)]
+    pub name: String,
+}
+
+impl Default for WorldConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            live_rooms: Vec::new(),
+            poll_interval_secs: default_world_poll_interval(),
+            announce_group: 0,
+        }
+    }
+}
+
+fn default_world_poll_interval() -> u64 {
+    60
 }
 
 /// 提醒配置

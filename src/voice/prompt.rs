@@ -144,6 +144,13 @@ pub(super) fn stream_user_content(new_perceptions: &str) -> String {
         sections.push(format!("身体：{rendered}"));
     }
 
+    if let Some(block) = crate::activity::context_block() {
+        sections.push(block);
+    }
+    if let Some(block) = crate::world::context_block() {
+        sections.push(block);
+    }
+
     if !new_perceptions.is_empty() {
         sections.push(format!("# 刚刚发生（需要你回应/决定）\n{new_perceptions}"));
     }

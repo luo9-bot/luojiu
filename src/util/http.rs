@@ -19,6 +19,8 @@ use super::sync::MutexExt;
 /// 它包含在全局超时之内，单独设是因为"连不上"和"服务端不回"是两种故障：
 /// 前者应该在几秒内上抛，而不是把整个全局预算耗在 TCP 握手上。
 const CONNECT_TIMEOUT_SECS: u64 = 10;
+const WORLD_FETCH_TIMEOUT_SECS: u64 = 15;
+const WORLD_RESPONSE_MAX_BYTES: u64 = 1_048_576;
 
 /// 一个 agent 的全部行为差异
 ///
@@ -167,6 +169,25 @@ pub(crate) fn get_text(url: &str) -> Result<String, HttpError> {
         .call()
         .map_err(|error| HttpError::Transport(Box::new(error)))?
         .into_body()
+        .read_to_string()
+        .map_err(|error| HttpError::Body(Box::new(error)))
+}
+
+/// 获取 B 站直播公开接口文本。
+pub(crate) fn get_world_text(url: &str) -> Result<String, HttpError> {
+    let mut response = agent(AgentSpec::requiring_success(WORLD_FETCH_TIMEOUT_SECS))
+        .get(url)
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        )
+        .header("Referer", "https://live.bilibili.com/")
+        .call()
+        .map_err(|error| HttpError::Transport(Box::new(error)))?;
+    response
+        .body_mut()
+        .with_config()
+        .limit(WORLD_RESPONSE_MAX_BYTES)
         .read_to_string()
         .map_err(|error| HttpError::Body(Box::new(error)))
 }

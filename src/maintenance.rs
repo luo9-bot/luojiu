@@ -127,6 +127,9 @@ fn run_periodic_maintenance() {
     let now = util::now_secs();
     debug!("periodic: starting check cycle");
 
+    // 真实世界网络巡视在独立受管线程中执行，不阻塞主循环和本轮维护。
+    crate::logging::spawn(crate::world::tick);
+
     // 社交电量更新
     if config::get().humanity.social_battery_enabled {
         let mut battery = social_battery::load();

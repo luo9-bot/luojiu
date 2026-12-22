@@ -197,7 +197,6 @@ fn finish_private_reply(user_id: u64, user_message: &str, reply: &str) {
 
     // 私聊同样数一数：一对一最容易被问句带着走
     crate::mind::voice_habits::observe(crate::mind::voice_habits::Scope::Private(user_id), reply);
-    crate::activity::check_bot_message(user_id, reply);
 
     // 后处理任务不阻塞，放入后台线程
     let msg = user_message.to_string();
@@ -740,7 +739,6 @@ fn finish_group_reply(
     crate::mind::voice_habits::observe(crate::mind::voice_habits::Scope::Group(group_id), reply);
 
     crate::reply_effect::record_reply(group_id, primary, reply, archive_reply_id);
-    crate::activity::check_bot_message(primary, reply);
 
     // 后处理任务不阻塞，逐用户放入后台线程
     let rep = reply.to_string();

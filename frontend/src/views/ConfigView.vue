@@ -56,6 +56,9 @@
                     <span v-if="!(getVal(f) || []).length" class="text-muted">空</span>
                   </span>
                 </template>
+                <template v-else-if="f.type === 'json'">
+                  <span class="mono">{{ JSON.stringify(getVal(f)) }}</span>
+                </template>
                 <template v-else>
                   <span class="mono">{{ getVal(f) ?? '-' }}</span>
                 </template>
@@ -208,6 +211,14 @@ const sections = [
       { key: 'search.enabled', label: '启用搜索工具', type: 'bool' },
       { key: 'search.api_url', label: '搜索代理地址', type: 'string' },
       { key: 'search.api_key', label: '搜索 API 密钥', type: 'string' },
+    ]
+  },
+  { id: 'world', label: '真实世界', color: 'var(--success)',
+    fields: [
+      { key: 'world.enabled', label: '巡视直播间', type: 'bool' },
+      { key: 'world.poll_interval_secs', label: '巡视间隔(秒)', type: 'number' },
+      { key: 'world.announce_group', label: '开播通知群号(0=不外发)', type: 'number' },
+      { key: 'world.live_rooms', label: '关注的直播间(JSON)', type: 'json' },
     ]
   },
   { id: 'reminder', label: '提醒', color: 'var(--warning)',

@@ -197,8 +197,8 @@ mod tools;
 
 pub(crate) use tools::take_last_plan;
 use tools::{
-    catch_up_tool, execute_plan_tool, execute_tool, finish_tool, plan_next_tool, plan_tools,
-    say_tool, voice_tools,
+    catch_up_tool, do_activity_tool, execute_do_activity, execute_plan_tool, execute_tool,
+    finish_tool, plan_next_tool, plan_tools, say_tool, voice_tools,
 };
 
 pub(crate) mod digest;
@@ -540,7 +540,8 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
     }
 
     // 阶段二：决定行动
-    let mut decision_tools: Vec<Tool> = vec![say_tool(), finish_tool(), plan_next_tool()];
+    let mut decision_tools: Vec<Tool> =
+        vec![say_tool(), finish_tool(), plan_next_tool(), do_activity_tool()];
     // 回神是她回看自己一天的时刻，也是她勾掉计划最自然的时机
     decision_tools.extend(plan_tools());
     if cfg.humanity.foraging_enabled {
@@ -587,6 +588,7 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
                 }
                 ToolOutcome::Continue("say 需要非空 text。".into())
             }
+            "do_activity" => execute_do_activity(args),
             "finish" => {
                 *captured_action.borrow_mut() = Some(WakeAction::Silent);
                 ToolOutcome::Abort
@@ -617,7 +619,7 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
                 ToolOutcome::Continue(crate::mind::foraging::catch_up(gid))
             }
             _ => ToolOutcome::Continue(
-                "未知工具，可用：say、finish、plan_next、catch_up、check_plan、add_plan、note_progress、finish_plan。".into(),
+                "未知工具，可用：say、finish、plan_next、do_activity、catch_up、check_plan、add_plan、note_progress、finish_plan。".into(),
             ),
         }
         },

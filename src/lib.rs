@@ -62,6 +62,7 @@ pub(crate) mod util;
 pub(crate) mod vision;
 pub(crate) mod voice;
 pub(crate) mod working_memory;
+pub(crate) mod world;
 
 mod maintenance;
 
