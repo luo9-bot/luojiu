@@ -129,6 +129,10 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 | `conversation/observe.rs` | **图片感知**：普通图片只留 `[图片N]` 占位，图片源随当前轮消息直传对话主模型；表情包沿用缓存描述；长期/工作记忆文字描述后台异步沉淀 |
 | `conversation/image_context.rs` | **最近图片台账**：内存按会话记图片源；有人指代「这张图 / 我发的那张图」时补绑定行并重新附上原图 |
 | `conversation/attention.rs` | 注意力机制 |
+| `conversation/budget.rs` | 历史上下文的估算 token 预算，从最旧处裁掉 |
+| `conversation/quote.rs` | 群聊引用回复判定：回的那句话后面隔了几条才引用 |
+| `voice/asides.rs` | 关闭动作描述时删掉括号动作旁白 |
+| `vision/downscale.rs` | 内联图片按 `vision.detail` 缩放，GIF 取首帧 |
 | `conversation/drift.rs` | **注意力漂移**：发散—回钩—短反应三层档位 |
 | `voice/mod.rs` | **语音合一**：单次 LLM 调用同时完成感知、决策（说话/沉默/表情包）和表达；把当前轮与指代命中的图片源交给工具循环，并把校验后的滚动对话摘要随本轮内容发送 |
 | `ai/tool_loop.rs` | 多轮工具循环：当前轮图片以多模态内容分段附在 user 消息；纯文本响应即发言，空响应即沉默；`finish_reason=length` 或参数非完整 JSON 对象的工具调用拒绝执行并回传纠正提示 |

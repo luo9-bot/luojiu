@@ -289,6 +289,19 @@ NapCat 的 `luo9_request` 主题接进同一条感官：有人加她、有人邀
 分段发送时每条气泡会收起句尾多余的逗号/顿号/分号，超量合并成一条时内部逗号保留
 （`runtime/reply_dedup.rs`、`sender/segments.rs`）。
 
+回话前的几处节制（均可在 WebUI 配置页调整）：
+
+- **引用回复**：群里她回的那句话后面已经隔了 `conversation.quote_after_messages` 条别人的
+  消息（默认 3，0 关闭），第一条气泡引用那句话。
+- **历史预算**：随请求发送的历史按估算 token 裁到 `conversation.history_token_budget`
+  （默认 3000），最新一条始终保留。
+- **图片缩放**：内联发送的对话图片按 `vision.detail` 缩到最长边 512 / 1024 / 2048
+  像素（`original` 不缩），GIF 只取首帧；以链接直传的图片不处理。
+- **动作旁白**：`conversation.action_descriptions` 关闭时，发言出口删掉"（笑了笑）"
+  这类短括号动作，补充说明与算式保留。
+- **快速模型**：`fast_model` 承担学习、摘要、记忆提取等后台小任务，留空沿用 `model`。
+- **学习黑名单**：`learner.exclude_users` 里的号码不参与表达与黑话学习。
+
 ## 核心模块
 
 | 模块 | 职责 |
