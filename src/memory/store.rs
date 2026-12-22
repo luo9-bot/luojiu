@@ -10,6 +10,17 @@ pub(crate) enum Importance {
     Normal,
 }
 
+/// 记忆生命周期状态。旧版 JSON 缺少该字段时按 Active 处理。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MemoryLifecycle {
+    #[default]
+    Active,
+    Frozen,
+    Protected,
+    Trashed,
+}
+
 /// 记忆条目
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct MemoryEntry {
@@ -22,6 +33,9 @@ pub(crate) struct MemoryEntry {
     /// 冲击极强的记忆平时被压着，偶尔以闪回的方式突现。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emotional_impact: Option<f32>,
+    /// 生命周期状态；缺失字段代表旧版活动记忆。
+    #[serde(default)]
+    pub lifecycle: MemoryLifecycle,
 }
 
 impl MemoryEntry {
@@ -39,6 +53,7 @@ impl MemoryEntry {
             last_accessed: now,
             access_count: 1,
             emotional_impact,
+            lifecycle: MemoryLifecycle::Active,
         }
     }
 }
