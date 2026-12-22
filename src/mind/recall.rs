@@ -232,10 +232,10 @@ fn flashback(topic: &str, user_id: u64, group_id: u64) -> Vec<String> {
         |e: &&crate::memory::MemoryEntry| e.emotional_impact.is_some_and(|v| v.abs() >= threshold);
     let global = crate::memory::store::load_user_memory(user_id);
     let mut candidates: Vec<crate::memory::MemoryEntry> =
-        global.entries.iter().filter(impactful).cloned().collect();
+        global.entries.iter().filter(|entry| entry.lifecycle != crate::memory::store::MemoryLifecycle::Frozen && entry.lifecycle != crate::memory::store::MemoryLifecycle::Trashed).filter(impactful).cloned().collect();
     if group_id > 0 {
         let group_mem = crate::memory::store::load_group_user_memory(group_id, user_id);
-        candidates.extend(group_mem.entries.iter().filter(impactful).cloned());
+        candidates.extend(group_mem.entries.iter().filter(|entry| entry.lifecycle != crate::memory::store::MemoryLifecycle::Frozen && entry.lifecycle != crate::memory::store::MemoryLifecycle::Trashed).filter(impactful).cloned());
     }
     if candidates.is_empty() {
         return Vec::new();

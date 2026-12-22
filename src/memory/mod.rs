@@ -61,6 +61,7 @@ fn search_memories_inner(
     // 全局记忆
     let global = store::load_user_memory(user_id);
     for (i, entry) in global.entries.iter().enumerate() {
+        if matches!(entry.lifecycle, store::MemoryLifecycle::Frozen | store::MemoryLifecycle::Trashed) { continue; }
         if stable_only && !recall_eligible(entry) {
             continue;
         }
@@ -81,6 +82,7 @@ fn search_memories_inner(
     if current_group_id > 0 {
         let group_user = store::load_group_user_memory(current_group_id, user_id);
         for (i, entry) in group_user.entries.iter().enumerate() {
+            if matches!(entry.lifecycle, store::MemoryLifecycle::Frozen | store::MemoryLifecycle::Trashed) { continue; }
             if stable_only && !recall_eligible(entry) {
                 continue;
             }
@@ -270,6 +272,7 @@ mod tests {
             last_accessed: 0,
             access_count: 1,
             emotional_impact: None,
+            lifecycle: store::MemoryLifecycle::Active,
         }
     }
 

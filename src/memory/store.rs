@@ -10,6 +10,17 @@ pub(crate) enum Importance {
     Normal,
 }
 
+/// 记忆生命周期状态。旧版 JSON 缺少该字段时按 Active 处理。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MemoryLifecycle {
+    #[default]
+    Active,
+    Frozen,
+    Protected,
+    Trashed,
+}
+
 /// 记忆条目
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct MemoryEntry {
@@ -22,6 +33,9 @@ pub(crate) struct MemoryEntry {
     /// 冲击极强的记忆平时被压着，偶尔以闪回的方式突现。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emotional_impact: Option<f32>,
+    /// 生命周期状态；缺失字段代表旧版活动记忆。
+    #[serde(default)]
+    pub lifecycle: MemoryLifecycle,
 }
 
 impl MemoryEntry {
@@ -39,6 +53,7 @@ impl MemoryEntry {
             last_accessed: now,
             access_count: 1,
             emotional_impact,
+            lifecycle: MemoryLifecycle::Active,
         }
     }
 }
@@ -120,4 +135,22 @@ pub(crate) fn all_user_ids() -> Vec<u64> {
         }
     }
     ids
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn old_memory_json_defaults_to_active_lifecycle() {
+        let json = r#"{"content":"用户喜欢咖啡","importance":"Important","created":1,"last_accessed":2,"access_count":3}"#;
+        let entry: MemoryEntry = serde_json::from_str(json).expect("旧版记忆应继续可读取");
+        assert_eq!(entry.lifecycle, MemoryLifecycle::Active);
+    }
+
+    #[test]
+    fn lifecycle_serializes_as_stable_snake_case_values() {
+        assert_eq!(serde_json::to_string(&MemoryLifecycle::Protected).unwrap(), "\"protected\"");
+        assert_eq!(serde_json::from_str::<MemoryLifecycle>("\"trashed\"").unwrap(), MemoryLifecycle::Trashed);
+    }
 }

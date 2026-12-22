@@ -52,6 +52,12 @@ pub(crate) fn handle_memory(
 
     match method {
         Method::Get => {
+            if segs.get(1) == Some(&"trash") {
+                let Some(uid) = segs.first().and_then(|s| s.parse::<u64>().ok()) else { return err(400, "invalid user_id"); };
+                let mem = store::load_user_memory(uid);
+                let entries: Vec<_> = mem.entries.iter().enumerate().filter(|(_, e)| e.lifecycle == store::MemoryLifecycle::Trashed).map(|(index, entry)| serde_json::json!({"index": index, "entry": entry})).collect();
+                return ok(serde_json::json!({"user_id": uid.to_string(), "entries": entries}));
+            }
             // /api/memory -> 完整 store
             // /api/memory/{user_id} -> 单用户
             match segs.first().and_then(|s| s.parse::<u64>().ok()) {
@@ -69,6 +75,10 @@ pub(crate) fn handle_memory(
             let Some(uid) = segs.first().and_then(|s| s.parse::<u64>().ok()) else {
                 return err(400, "invalid user_id");
             };
+            if let Some(index) = segs.get(1).and_then(|s| s.parse::<usize>().ok()) {
+                let action = match parse_json::<serde_json::Value>(body) { Ok(value) => value.get("action").and_then(|v| v.as_str()).unwrap_or("").to_string(), Err(error) => return err(400, &error) };
+                return match crate::memory::change_lifecycle(uid, index, &action) { Ok(message) => ok(serde_json::json!({"ok": true, "message": message})), Err(message) => err(400, message) };
+            }
             let body_val: serde_json::Value = match parse_json(body) {
                 Ok(v) => v,
                 Err(e) => return err(400, &e),
