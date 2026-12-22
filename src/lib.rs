@@ -55,6 +55,7 @@ pub(crate) mod schedule;
 pub(crate) mod sender;
 pub(crate) mod shutdown;
 pub(crate) mod social_battery;
+pub(crate) mod speech;
 pub(crate) mod state;
 pub(crate) mod sticker;
 pub(crate) mod tracking;
