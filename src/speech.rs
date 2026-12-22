@@ -211,8 +211,6 @@ mod tests {
 
     #[test]
     fn provider_sends_bearer_multipart_and_parses_response() {
-        use std::io::Read;
-
         let server = tiny_http::Server::http("127.0.0.1:0").expect("local server binds");
         let address = server.server_addr().to_ip().expect("IP address").to_string();
         let join = std::thread::spawn(move || {
@@ -246,7 +244,7 @@ mod tests {
         assert!(content_type.starts_with("multipart/form-data; boundary="));
         let body = String::from_utf8_lossy(&body);
         assert!(body.contains("whisper-test"));
-        assert!(body.contains("filename=\\"voice.ogg\\""));
+        assert!(body.contains(r#"filename="voice.ogg""#));
         assert!(body.contains("fake-audio"));
     }
 
