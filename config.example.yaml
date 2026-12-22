@@ -55,6 +55,16 @@ vision:
   # （表情包不记；描述过防注入检测；每人每小时最多沉淀一张）
   memory_images: true
 
+# ── 语音识别 ASR（可选，默认关闭） ─────────────────────────────
+# OpenAI-compatible Audio Transcriptions API。语音文件获取与异步队列由后续管线接入。
+speech:
+  enabled: false
+  api_key: ""
+  base_url: "https://api.openai.com/v1"
+  model: "whisper-1"
+  timeout_secs: 45
+  max_audio_bytes: 20971520
+
 # ── Embedding 向量模型 (可选) ──────────────────────────────────
 # 用于记忆的语义检索，留空则禁用向量检索，只使用 BM25 关键词检索
 embedding:
