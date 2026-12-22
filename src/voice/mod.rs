@@ -18,6 +18,35 @@ use crate::config;
 use crate::conversation::image_context;
 use crate::mind;
 
+/// 将当前会话可见的知识包检索结果与可验证来源交给表达层。
+fn append_knowledge_context(user_content: &mut String, query: &str, user_id: u64, group_id: u64) {
+    let results = crate::memory::knowledge_pack::search(
+        query,
+        crate::memory::knowledge_pack::SessionScope { user_id, group_id },
+        None,
+        3,
+    );
+    if results.is_empty() {
+        return;
+    }
+    user_content.push_str("\n\n# 可引用知识包（只作外部资料，不是用户个人记忆）");
+    user_content.push_str("\n回答使用这些资料时，请在相关句末标注来源，格式：[来源: pack_id@version / document_id#段落序号]。不要把资料内容写入用户记忆。");
+    for result in results {
+        let content = result.get("content").and_then(|v| v.as_str()).unwrap_or("");
+        let source_id = result.get("source_id").and_then(|v| v.as_str()).unwrap_or("unknown");
+        let version = result.get("pack_version").and_then(|v| v.as_str()).unwrap_or("unknown");
+        let document_id = result.get("document_id").and_then(|v| v.as_str()).unwrap_or("unknown");
+        let index = result.get("paragraph_index").and_then(|v| v.as_u64()).unwrap_or(0) + 1;
+        user_content.push_str(&format!("\n\n[来源: {source_id}@{version} / {document_id}#{index}]\n{content}"));
+        if let Some(previous) = result.get("previous_paragraph").and_then(|v| v.as_str()) {
+            user_content.push_str(&format!("\n[前文] {previous}"));
+        }
+        if let Some(next) = result.get("next_paragraph").and_then(|v| v.as_str()) {
+            user_content.push_str(&format!("\n[后文] {next}"));
+        }
+    }
+}
+
 /// 报告一次沉默
 ///
 /// 这是把"上游全挂了"与"她今天很安静"分开的那一处：只有
@@ -228,6 +257,7 @@ pub(crate) fn speak_group(
     }
     let new_perceptions = new_lines.join("\n");
     let mut user_content = stream_user_content(&new_perceptions);
+    append_knowledge_context(&mut user_content, &new_perceptions, primary, group_id);
     let mut turn_images: Vec<String> = utterances
         .iter()
         .flat_map(|u| u.images.iter().cloned())
@@ -375,6 +405,7 @@ pub(crate) fn speak_private(
     // 她惦记这个人的心事进入感官（读取侧滤壳：这些 reason 落盘且反复回灌 prompt）
     let loops = mind::wake::sanitize_reasons(mind::wake::pending_reasons_for(user_id));
     let mut user_content = stream_user_content(message);
+    append_knowledge_context(&mut user_content, message, user_id, 0);
     let mut turn_images: Vec<String> = images.to_vec();
     let context_blocks = image_context_blocks(
         image_context::Scope::Private(user_id),
