@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 use tracing::{debug, info};
 
-use super::store::{Importance, MemoryEntry, MemoryFile};
+use super::store::{Importance, MemoryEntry};
 use crate::util::MutexExt;
 
 /// Embedding 批量队列
@@ -61,50 +61,77 @@ pub(crate) fn touch_entry(entry: &mut MemoryEntry, importance: Importance) {
 /// 修改单条全局记忆的生命周期。
 pub(crate) fn change_lifecycle(user_id: u64, index: usize, action: &str) -> Result<&'static str, &'static str> {
     use super::store::MemoryLifecycle;
-    let mut memory = crate::memory::store::load_user_memory(user_id);
-    if index >= memory.entries.len() { return Err("记忆索引不存在"); }
 
-    if action == "purge" {
-        if memory.entries[index].lifecycle != MemoryLifecycle::Trashed {
-            return Err("只能永久清除回收站中的记忆");
+    let outcome = crate::memory::store::update_user_memory(user_id, |memory| {
+        if index >= memory.entries.len() {
+            return Err("记忆索引不存在");
         }
-        let removed = memory.entries.remove(index);
-        crate::memory::vector_store::remove_vector(&removed.content);
-        let removed_content = removed.content.clone();
-        crate::memory::store::save_user_memory(user_id, &memory);
-        super::ops_log::record("purge", user_id, 0, &removed_content, "normal", "永久清除回收站记忆");
-        return Ok("已永久清除");
+
+        if action == "purge" {
+            if memory.entries[index].lifecycle != MemoryLifecycle::Trashed {
+                return Err("只能永久清除回收站中的记忆");
+            }
+            let removed = memory.entries.remove(index);
+            return Ok(("已永久清除", removed.content, true));
+        }
+
+        let entry = &mut memory.entries[index];
+        let result = match action {
+            "freeze" => {
+                if entry.lifecycle == MemoryLifecycle::Trashed {
+                    return Err("回收站中的记忆不能冻结");
+                }
+                entry.lifecycle = MemoryLifecycle::Frozen;
+                "已冻结：暂停自动检索与强化"
+            }
+            "protect" => {
+                if entry.lifecycle == MemoryLifecycle::Trashed {
+                    return Err("回收站中的记忆不能保护");
+                }
+                entry.lifecycle = MemoryLifecycle::Protected;
+                "已保护：保留并允许正常检索"
+            }
+            "activate" => {
+                if entry.lifecycle == MemoryLifecycle::Trashed {
+                    return Err("请先恢复回收站中的记忆");
+                }
+                entry.lifecycle = MemoryLifecycle::Active;
+                "已恢复为活动记忆"
+            }
+            "trash" => {
+                entry.lifecycle = MemoryLifecycle::Trashed;
+                "已移入回收站：可恢复"
+            }
+            "restore" => {
+                if entry.lifecycle != MemoryLifecycle::Trashed {
+                    return Err("该记忆不在回收站中");
+                }
+                entry.lifecycle = MemoryLifecycle::Active;
+                "已从回收站恢复"
+            }
+            _ => return Err("不支持的生命周期操作"),
+        };
+        Ok((result, entry.content.clone(), false))
+    });
+
+    match outcome {
+        Ok(Ok((message, content, purged))) => {
+            if purged {
+                crate::memory::vector_store::remove_vector(&content);
+            }
+            super::ops_log::record(
+                if purged { "purge" } else { "lifecycle" },
+                user_id,
+                0,
+                &content,
+                action,
+                message,
+            );
+            Ok(message)
+        }
+        Ok(Err(error)) => Err(error),
+        Err(_) => Err("记忆持久化失败"),
     }
-
-    let entry = &mut memory.entries[index];
-    let result = match action {
-        "freeze" => {
-            if entry.lifecycle == MemoryLifecycle::Trashed { return Err("回收站中的记忆不能冻结"); }
-            entry.lifecycle = MemoryLifecycle::Frozen;
-            "已冻结：暂停自动检索与强化"
-        }
-        "protect" => {
-            if entry.lifecycle == MemoryLifecycle::Trashed { return Err("回收站中的记忆不能保护"); }
-            entry.lifecycle = MemoryLifecycle::Protected;
-            "已保护：保留并允许正常检索"
-        }
-        "activate" => {
-            if entry.lifecycle == MemoryLifecycle::Trashed { return Err("请先恢复回收站中的记忆"); }
-            entry.lifecycle = MemoryLifecycle::Active;
-            "已恢复为活动记忆"
-        }
-        "trash" => { entry.lifecycle = MemoryLifecycle::Trashed; "已移入回收站：可恢复" }
-        "restore" => {
-            if entry.lifecycle != MemoryLifecycle::Trashed { return Err("该记忆不在回收站中"); }
-            entry.lifecycle = MemoryLifecycle::Active;
-            "已从回收站恢复"
-        }
-        _ => return Err("不支持的生命周期操作"),
-    };
-    let content = entry.content.clone();
-    crate::memory::store::save_user_memory(user_id, &memory);
-    super::ops_log::record("lifecycle", user_id, 0, &content, action, result);
-    Ok(result)
 }
 
 // ── 三层存储 API ────────────────────────────────────────────────
@@ -165,44 +192,46 @@ pub(crate) fn add_with_impact(
     let now = crate::util::now_secs();
     let content_preview = crate::util::truncate_chars(content, 40);
 
-    if group_id == 0 {
-        // 用户全局记忆
-        let mut mem = crate::memory::store::load_user_memory(user_id);
-        if let Some(existing) = mem
-            .entries
-            .iter_mut()
-            .find(|e| same_memory_content(&e.content, content))
-        {
-            if !matches!(existing.lifecycle, super::store::MemoryLifecycle::Frozen | super::store::MemoryLifecycle::Trashed) {
-                touch_entry(existing, importance);
+    let inserted = if group_id == 0 {
+        match crate::memory::store::update_user_memory(user_id, |mem| {
+            if let Some(existing) = mem.entries.iter_mut().find(|e| same_memory_content(&e.content, content)) {
+                if !matches!(existing.lifecycle, super::store::MemoryLifecycle::Frozen | super::store::MemoryLifecycle::Trashed) {
+                    touch_entry(existing, importance);
+                }
+                false
+            } else {
+                mem.entries.push(MemoryEntry::new(content, importance, now, emotional_impact));
+                true
             }
-            crate::memory::store::save_user_memory(user_id, &mem);
-            debug!(user_id, content = %content_preview, "memory: updated existing (global)");
-            info!(user_id, content = %content_preview, "memory: saved to JSON (update, global)");
-            return;
+        }) {
+            Ok(inserted) => inserted,
+            Err(error) => {
+                tracing::warn!(user_id, %error, "memory: global update was not persisted");
+                return;
+            }
         }
-        mem.entries.push(MemoryEntry::new(content, importance, now, emotional_impact));
-        crate::memory::store::save_user_memory(user_id, &mem);
-        info!(user_id, content = %content_preview, "memory: saved (global)");
     } else {
-        // 用户在群里的特定记忆
-        let mut mem = crate::memory::store::load_group_user_memory(group_id, user_id);
-        if let Some(existing) = mem
-            .entries
-            .iter_mut()
-            .find(|e| same_memory_content(&e.content, content))
-        {
-            if !matches!(existing.lifecycle, super::store::MemoryLifecycle::Frozen | super::store::MemoryLifecycle::Trashed) {
+        match crate::memory::store::update_group_user_memory(group_id, user_id, |mem| {
+            if let Some(existing) = mem.entries.iter_mut().find(|e| same_memory_content(&e.content, content)) {
                 touch_entry(existing, importance);
+                false
+            } else {
+                mem.entries.push(MemoryEntry::new(content, importance, now, emotional_impact));
+                true
             }
-            crate::memory::store::save_group_user_memory(group_id, user_id, &mem);
-            debug!(user_id, group_id, content = %content_preview, "memory: updated existing (group-user)");
-            return;
+        }) {
+            Ok(inserted) => inserted,
+            Err(error) => {
+                tracing::warn!(user_id, group_id, %error, "memory: group update was not persisted");
+                return;
+            }
         }
-        mem.entries.push(MemoryEntry::new(content, importance, now, emotional_impact));
-        crate::memory::store::save_group_user_memory(group_id, user_id, &mem);
-        info!(user_id, group_id, content = %content_preview, "memory: saved (group-user)");
+    };
+    if !inserted {
+        debug!(user_id, group_id, content = %content_preview, "memory: updated existing");
+        return;
     }
+    info!(user_id, group_id, content = %content_preview, "memory: saved");
 
     queue_embedding(content);
     crate::memory::graph::update_graph_from_memory(user_id, content);
@@ -231,7 +260,6 @@ pub(crate) fn flush_pending_embeddings() {
 fn filter_and_archive(
     user_entries: &mut Vec<MemoryEntry>,
     predicate: impl Fn(&MemoryEntry) -> bool,
-    user_id: u64,
 ) -> Vec<MemoryEntry> {
     let mut archived = Vec::new();
     let mut remaining = Vec::new();
@@ -243,38 +271,49 @@ fn filter_and_archive(
         }
     }
     *user_entries = remaining;
-    if !archived.is_empty() {
-        for entry in &archived {
-            crate::memory::vector_store::remove_vector(&entry.content);
-        }
-        crate::archive::archive_long_term_memory(user_id, archived.clone());
-    }
     archived
+}
+
+fn archive_removed(user_id: u64, archived: Vec<MemoryEntry>) -> usize {
+    if archived.is_empty() { return 0; }
+    for entry in &archived {
+        crate::memory::vector_store::remove_vector(&entry.content);
+    }
+    let count = archived.len();
+    crate::archive::archive_long_term_memory(user_id, archived);
+    count
 }
 
 pub(crate) fn forget(user_id: u64, pattern: &str) -> Vec<String> {
     let mut total = 0;
 
-    // 全局记忆
-    let mut mem = crate::memory::store::load_user_memory(user_id);
-    let archived = filter_and_archive(&mut mem.entries, |e| e.content.contains(pattern), user_id);
-    if !archived.is_empty() {
-        crate::memory::store::save_user_memory(user_id, &mem);
-        total += archived.len();
-    }
+    // 全局记忆：锁内完成 load-modify-save，落盘失败时不归档向量。
+    let archived = match crate::memory::store::update_user_memory(user_id, |mem| {
+        filter_and_archive(&mut mem.entries, |e| e.content.contains(pattern))
+    }) {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::warn!(user_id, %error, "memory: forget global persistence failed");
+            Vec::new()
+        }
+    };
+    total += archive_removed(user_id, archived);
 
     // 所有群的群内记忆
     let groups_dir = crate::config::data_dir().join("memory").join("groups");
     if let Ok(entries) = std::fs::read_dir(&groups_dir) {
         for entry in entries.flatten() {
             if let Ok(gid) = entry.file_name().to_string_lossy().parse::<u64>() {
-                let mut gmem = crate::memory::store::load_group_user_memory(gid, user_id);
-                let archived =
-                    filter_and_archive(&mut gmem.entries, |e| e.content.contains(pattern), user_id);
-                if !archived.is_empty() {
-                    crate::memory::store::save_group_user_memory(gid, user_id, &gmem);
-                    total += archived.len();
-                }
+                let archived = match crate::memory::store::update_group_user_memory(gid, user_id, |mem| {
+                    filter_and_archive(&mut mem.entries, |e| e.content.contains(pattern))
+                }) {
+                    Ok(entries) => entries,
+                    Err(error) => {
+                        tracing::warn!(user_id, group_id = gid, %error, "memory: forget group persistence failed");
+                        Vec::new()
+                    }
+                };
+                total += archive_removed(user_id, archived);
             }
         }
     }
@@ -303,28 +342,32 @@ pub(crate) fn forget_all(user_id: u64) {
         "normal",
         "forget all memories",
     );
-    let mem = crate::memory::store::load_user_memory(user_id);
-    if !mem.entries.is_empty() {
-        for entry in &mem.entries {
-            crate::memory::vector_store::remove_vector(&entry.content);
+    let removed = match crate::memory::store::update_user_memory(user_id, |memory| {
+        std::mem::take(&mut memory.entries)
+    }) {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::warn!(user_id, %error, "memory: forget-all global persistence failed");
+            Vec::new()
         }
-        crate::archive::archive_long_term_memory(user_id, mem.entries);
-    }
-    crate::memory::store::save_user_memory(user_id, &MemoryFile::default());
+    };
+    archive_removed(user_id, removed);
 
-    // 清除所有群的群内记忆
+    // 清除所有群的群内记忆；每个群文件单独串行化，失败不影响其它群。
     let groups_dir = crate::config::data_dir().join("memory").join("groups");
     if let Ok(entries) = std::fs::read_dir(&groups_dir) {
         for dir_entry in entries.flatten() {
             if let Ok(gid) = dir_entry.file_name().to_string_lossy().parse::<u64>() {
-                let gmem = crate::memory::store::load_group_user_memory(gid, user_id);
-                if !gmem.entries.is_empty() {
-                    for entry in &gmem.entries {
-                        crate::memory::vector_store::remove_vector(&entry.content);
+                let removed = match crate::memory::store::update_group_user_memory(gid, user_id, |memory| {
+                    std::mem::take(&mut memory.entries)
+                }) {
+                    Ok(entries) => entries,
+                    Err(error) => {
+                        tracing::warn!(user_id, group_id = gid, %error, "memory: forget-all group persistence failed");
+                        Vec::new()
                     }
-                    crate::archive::archive_long_term_memory(user_id, gmem.entries);
-                }
-                crate::memory::store::save_group_user_memory(gid, user_id, &MemoryFile::default());
+                };
+                archive_removed(user_id, removed);
             }
         }
     }

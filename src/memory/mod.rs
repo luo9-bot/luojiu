@@ -228,14 +228,16 @@ fn reinforce_hits(user_id: u64, group_id: u64, hits: &std::collections::HashSet<
         touched
     };
 
-    let mut global = store::load_user_memory(user_id);
-    if reinforce_file(&mut global.entries) {
-        store::save_user_memory(user_id, &global);
+    if let Err(error) = store::update_user_memory(user_id, |global| {
+        reinforce_file(&mut global.entries)
+    }) {
+        tracing::warn!(user_id, %error, "memory: global reinforcement persistence failed");
     }
     if group_id > 0 {
-        let mut group_user = store::load_group_user_memory(group_id, user_id);
-        if reinforce_file(&mut group_user.entries) {
-            store::save_group_user_memory(group_id, user_id, &group_user);
+        if let Err(error) = store::update_group_user_memory(group_id, user_id, |group_user| {
+            reinforce_file(&mut group_user.entries)
+        }) {
+            tracing::warn!(user_id, group_id, %error, "memory: group reinforcement persistence failed");
         }
     }
 }

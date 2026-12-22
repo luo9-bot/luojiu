@@ -94,31 +94,26 @@ pub(crate) fn run_forgetting_scan() {
     // 这里使用记忆存储的接口
     let all_users = crate::memory::store::all_user_ids();
     for user_id in all_users {
-        let memory = crate::memory::store::load_user_memory(user_id);
-        let mut modified = false;
-        let mut new_entries = memory.entries.clone();
-
-        for entry in &mut new_entries {
-            // 只对Normal重要性的记忆进行遗忘
-            if !matches!(entry.lifecycle, crate::memory::store::MemoryLifecycle::Protected | crate::memory::store::MemoryLifecycle::Frozen | crate::memory::store::MemoryLifecycle::Trashed) && matches!(entry.importance, crate::memory::Importance::Normal)
-                && fastrand::f32() < forgetting_rate
-            {
-                // 降级为Normal但标记为更低的access_count（相当于降权）
-                entry.access_count = entry
-                    .access_count
-                    .saturating_sub((entry.access_count as f32 * 0.5) as u32);
-                modified = true;
-                forgotten_count += 1;
+        match crate::memory::store::update_user_memory(user_id, |memory| {
+            let mut changed = 0u32;
+            for entry in &mut memory.entries {
+                if !matches!(
+                    entry.lifecycle,
+                    crate::memory::store::MemoryLifecycle::Protected
+                        | crate::memory::store::MemoryLifecycle::Frozen
+                        | crate::memory::store::MemoryLifecycle::Trashed
+                ) && matches!(entry.importance, crate::memory::Importance::Normal)
+                    && fastrand::f32() < forgetting_rate
+                {
+                    entry.access_count = entry.access_count
+                        .saturating_sub((entry.access_count as f32 * 0.5) as u32);
+                    changed += 1;
+                }
             }
-        }
-
-        if modified {
-            crate::memory::store::save_user_memory(
-                user_id,
-                &crate::memory::store::MemoryFile {
-                    entries: new_entries,
-                },
-            );
+            changed
+        }) {
+            Ok(changed) => forgotten_count += changed,
+            Err(error) => tracing::warn!(user_id, %error, "unpredictability: memory scan write failed"),
         }
     }
 

@@ -172,7 +172,7 @@ pub(crate) fn ai_review_all() {
                     continue;
                 }
 
-                let mut memory = super::store::load_user_memory(user_id);
+                let persisted = super::store::update_user_memory(user_id, |memory| {
 
                 // 删除虚假/过时的记忆
                 if let Some(removes) = parsed.get("removes").and_then(|v| v.as_array()) {
@@ -186,7 +186,7 @@ pub(crate) fn ai_review_all() {
                                 "normal",
                                 "AI review: removed outdated memory",
                             );
-                            memory.entries.retain(|e| matches!(e.lifecycle, super::store::MemoryLifecycle::Protected | super::store::MemoryLifecycle::Frozen) || !e.content.contains(content));
+                            memory.entries.retain(|e| matches!(e.lifecycle, super::store::MemoryLifecycle::Protected | super::store::MemoryLifecycle::Frozen | super::store::MemoryLifecycle::Trashed) || !e.content.contains(content));
                         }
                     }
                 }
@@ -272,7 +272,11 @@ pub(crate) fn ai_review_all() {
                     }
                 }
 
-                super::store::save_user_memory(user_id, &memory);
+                });
+                if let Err(error) = persisted {
+                    warn!(user_id, %error, "memory: review changes were not persisted");
+                }
+
                 debug!(user_id, action, "memory: review completed");
             }
             Err(e) => {
