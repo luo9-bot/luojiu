@@ -382,7 +382,12 @@ async function saveConfig() {
       if (i === parts.length - 1) {
         if (f.type === 'number') current[parts[i]] = Number(editForm[f.key])
         else if (f.type === 'bool') current[parts[i]] = editForm[f.key] === true || editForm[f.key] === 'true'
-        else if (f.type === 'array') current[parts[i]] = String(editForm[f.key] ?? '').split(',').map(s => s.trim()).filter(Boolean)
+        else if (f.type === 'array') {
+          // 列表字段都是 QQ 号/群号：后端按数字解析，不能原样提交字符串
+          const ids = String(editForm[f.key] ?? '').split(/[,，]/).map(s => s.trim()).filter(Boolean)
+          if (ids.some(id => !/^\d+$/.test(id))) { alert('只能填写数字号码：' + f.label); return }
+          current[parts[i]] = ids.map(Number)
+        }
         else if (f.type === 'json') {
           try { current[parts[i]] = JSON.parse(editForm[f.key]) }
           catch { alert('JSON 格式错误：' + f.label); return }
