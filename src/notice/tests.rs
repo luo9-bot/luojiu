@@ -272,3 +272,14 @@ fn poke_back_waits_for_the_cooldown() {
     // 冷却按对话流算：同一个人在另一个群是另一条流
     assert!(allow_poke_back(30, person(910_001, 910_003), 32_000));
 }
+
+#[test]
+fn negative_recall_id_comes_from_the_raw_event() {
+    let numeric = r#"{"Notice":{"notice_type":"group_recall","user_id":10001,"group_id":20001,"message_id":null,"raw_event":{"message_id":-7}}}"#;
+    assert_eq!(signed_notice_id(numeric), Some(-7));
+    let text = r#"{"Notice":{"raw_event":{"message_id":"-2147001"}}}"#;
+    assert_eq!(signed_notice_id(text), Some(-2_147_001));
+    assert_eq!(signed_notice_id(r#"{"Notice":{"message_id":7}}"#), None);
+    assert_eq!(unsigned_to_signed(None), 0);
+    assert_eq!(unsigned_to_signed(Some(7)), 7);
+}

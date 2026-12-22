@@ -70,8 +70,8 @@ impl StreamSnapshot {
 /// 否则同一秒内两个人的话谁先谁后只能靠 HashMap 迭代顺序决定。
 #[derive(Debug, Clone)]
 struct BatchLine {
-    /// QQ 消息号；0 表示这条消息没有身份（适配器没带），不参与撤回
-    message_id: u64,
+    /// QQ 消息号（有符号，可为负）；0 表示这条消息没有身份（适配器没带），不参与撤回
+    message_id: i64,
     text: String,
     /// 工作记忆行 id；0 表示没进工作记忆（私聊）
     entry_id: u64,
@@ -105,7 +105,7 @@ pub(crate) struct TakenBatch {
     /// 合并后的消息文本
     pub messages: String,
     /// 每条消息的 QQ 消息号（0 表示没有），引用回复用
-    pub message_ids: Vec<u64>,
+    pub message_ids: Vec<i64>,
     /// 每条消息对应的工作记忆写入时间戳（秒）
     pub entry_ids: Vec<u64>,
     /// 每条消息的到达时刻（秒）
@@ -149,7 +149,7 @@ impl BatchBuffer {
         &mut self,
         group_id: u64,
         user_id: u64,
-        message_id: u64,
+        message_id: i64,
         message: &str,
         entry_id: u64,
         urgent: bool,

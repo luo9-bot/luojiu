@@ -76,7 +76,8 @@ enum Event {
     Recalled {
         who: Person,
         author: u64,
-        message_id: u64,
+        /// 有符号：NapCat 的消息号会是负数
+        message_id: i64,
     },
     /// 有人进群：`inviter` 是拉他进来的人
     Joined { who: Person, inviter: u64 },
@@ -132,7 +133,24 @@ pub(crate) fn handle(json: &str) {
         debug!("notice: 载荷不是通知，忽略");
         return;
     };
-    absorb(&notice);
+    // 通知载荷里的 message_id 是无符号的，负数消息号会丢成缺失；
+    // 宿主把完整原始事件放在 raw_event 里，撤回要靠它才能认出那条消息
+    let signed = match notice.notice_type {
+        NoticeType::GroupRecall | NoticeType::FriendRecall => signed_notice_id(json),
+        _ => None,
+    };
+    absorb(&notice, signed);
+}
+
+fn unsigned_to_signed(id: Option<u64>) -> i64 {
+    id.and_then(|id| i64::try_from(id).ok()).unwrap_or(0)
+}
+
+/// 从宿主附带的原始事件里读有符号消息号（兼容数字与字符串两种写法）
+fn signed_notice_id(json: &str) -> Option<i64> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let id = value.get("Notice")?.get("raw_event")?.get("message_id")?;
+    id.as_i64().or_else(|| id.as_str()?.parse().ok())
 }
 
 /// 把一条通知翻译成她会感觉到的事；翻译不出来就是不关她的事
@@ -159,7 +177,7 @@ fn interpret(notice: &NoticePayload, self_qq: u64) -> Option<Event> {
             Some(Event::Recalled {
                 who,
                 author: who.user_id,
-                message_id: notice.message_id.unwrap_or(0),
+                message_id: unsigned_to_signed(notice.message_id),
             })
         }
         // 群撤回：user_id 是被撤回消息的主人，operator_id 才是动手的人
@@ -169,7 +187,7 @@ fn interpret(notice: &NoticePayload, self_qq: u64) -> Option<Event> {
                 group_id,
             },
             author: who.user_id,
-            message_id: notice.message_id.unwrap_or(0),
+            message_id: unsigned_to_signed(notice.message_id),
         }),
         NoticeType::GroupIncrease if group_id > 0 && who.user_id != 0 => Some(Event::Joined {
             who,
@@ -214,11 +232,17 @@ fn interpret(notice: &NoticePayload, self_qq: u64) -> Option<Event> {
 }
 
 /// 一条通知落地：先翻译，再过门禁，然后写成感官；只有戳一戳会引出动作
-fn absorb(notice: &NoticePayload) {
+fn absorb(notice: &NoticePayload, signed_message_id: Option<i64>) {
     let cfg = config::get();
-    let Some(event) = interpret(notice, cfg.self_qq) else {
+    let Some(mut event) = interpret(notice, cfg.self_qq) else {
         return;
     };
+    if let Event::Recalled { message_id, .. } = &mut event
+        && *message_id == 0
+        && let Some(signed) = signed_message_id
+    {
+        *message_id = signed;
+    }
 
     // 上下文修正先于感官：被撤回的那句话不再是她的话头，哪怕这一刻她没在听
     retract(&event);
@@ -256,7 +280,7 @@ fn retract(event: &Event) {
     if let Event::Recalled {
         who, message_id, ..
     } = event
-        && *message_id > 0
+        && *message_id != 0
     {
         crate::recall::retract(crate::recall::MessageRef {
             group_id: who.group_id,

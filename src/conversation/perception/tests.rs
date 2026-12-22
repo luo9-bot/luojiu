@@ -287,7 +287,7 @@ fn cleaning_a_message_does_not_invent_an_identity() {
 #[test]
 fn a_quoted_message_shows_who_and_what_was_quoted() {
     let names = [(1u64, "阿伟")];
-    let quotes = |id: u64| {
+    let quotes = |id: i64| {
         (id == 15).then(|| QuotedMessage {
             sender: "阿伟".into(),
             text: "今晚吃火锅吗".into(),
@@ -308,7 +308,7 @@ fn an_unknown_or_malformed_quote_keeps_the_reply_shape() {
 #[test]
 fn quoted_text_is_collapsed_capped_and_cannot_break_the_placeholder() {
     let long = format!("第一行\n[CQ:at,qq=1] {}", "很长".repeat(50));
-    let quotes = move |_: u64| {
+    let quotes = move |_: i64| {
         Some(QuotedMessage {
             sender: "阿伟".into(),
             text: long.clone(),
@@ -330,4 +330,17 @@ fn quoted_text_is_collapsed_capped_and_cannot_break_the_placeholder() {
         "正文",
         "整个引用占位算非正文，不能污染话题判定"
     );
+}
+
+#[test]
+fn negative_reply_id_still_resolves_the_quoted_message() {
+    let names = [(1u64, "阿伟")];
+    let quotes = |id: i64| {
+        (id == -2_147_001).then(|| QuotedMessage {
+            sender: "阿伟".into(),
+            text: "今晚吃火锅吗".into(),
+        })
+    };
+    let out = super::normalize("[CQ:reply,id=-2147001]好呀", &lookup(&names), &quotes);
+    assert_eq!(out, "[回复 阿伟：今晚吃火锅吗]好呀");
 }

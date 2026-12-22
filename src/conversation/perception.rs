@@ -41,7 +41,7 @@ pub(crate) struct QuotedMessage {
 }
 
 /// 在调用方会话作用域里按消息号查被引用的消息
-pub(crate) type QuoteLookup<'a> = &'a dyn Fn(u64) -> Option<QuotedMessage>;
+pub(crate) type QuoteLookup<'a> = &'a dyn Fn(i64) -> Option<QuotedMessage>;
 
 /// 规范化引用里要展示的一段文本：折叠空白、换掉会打断占位符的方括号、限长
 fn quote_field(raw: &str, max: usize) -> String {
@@ -51,7 +51,7 @@ fn quote_field(raw: &str, max: usize) -> String {
 }
 
 /// 引用段的渲染：认得被引用消息就带上说话人和原文，否则保留形状
-fn quoted_fact(id: u64, quotes: QuoteLookup<'_>) -> String {
+fn quoted_fact(id: i64, quotes: QuoteLookup<'_>) -> String {
     let Some(quoted) = quotes(id) else {
         return "[回复]".to_string();
     };
@@ -67,10 +67,10 @@ fn quoted_fact(id: u64, quotes: QuoteLookup<'_>) -> String {
 }
 
 /// reply 段的 id 可能被适配器给成数字或字符串
-fn reply_message_id(value: &Value) -> Option<u64> {
+fn reply_message_id(value: &Value) -> Option<i64> {
     value
-        .as_u64()
-        .or_else(|| value.as_str().and_then(|raw| raw.parse::<u64>().ok()))
+        .as_i64()
+        .or_else(|| value.as_str().and_then(|raw| raw.parse::<i64>().ok()))
 }
 
 /// 解码 QQ 富文本里常见的 HTML 实体

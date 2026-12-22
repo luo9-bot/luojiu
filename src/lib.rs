@@ -481,7 +481,7 @@ fn run_plugin() {
                     conversation::handle_group_msg(
                         msg.group_id.unwrap_or(0),
                         msg.user_id,
-                        msg.message_id,
+                        msg.onebot_message_id().unwrap_or(0),
                         msg.sender.as_ref().map(|s| s.nickname.as_str()),
                         msg.sender.as_ref().map(|s| s.card.as_str()),
                         &msg.message,
@@ -490,7 +490,7 @@ fn run_plugin() {
                 MsgType::Private => {
                     conversation::handle_private_msg(
                         msg.user_id,
-                        msg.message_id,
+                        msg.onebot_message_id().unwrap_or(0),
                         msg.sender.as_ref().map(|s| s.nickname.as_str()),
                         msg.sender.as_ref().map(|s| s.card.as_str()),
                         &msg.message,

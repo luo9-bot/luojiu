@@ -675,7 +675,7 @@ fn finish_group_reply(
     primary: u64,
     utterances: &[GroupUtterance],
     reply: &str,
-    quote: Option<u64>,
+    quote: Option<i64>,
 ) {
     // 去重：短时间内不发送相同回复
     if crate::runtime::reply_dedup::is_duplicate(group_id, reply) {
