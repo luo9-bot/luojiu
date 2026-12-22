@@ -169,7 +169,7 @@ pub(crate) fn learn_self_introduction(user_id: u64, user_message: &str) {
          如果有，只返回 JSON：{{\"name\":\"称呼\"}}；没有就返回 {{\"name\":\"\"}}。\n\
          用户原话：{user_message}"
     );
-    let Ok(response) = crate::ai::analyze("", &prompt) else {
+    let Ok(response) = crate::ai::analyze(crate::ai::ModelTier::Fast, "", &prompt) else {
         return;
     };
     let Some(name) = parse_self_introduction(user_message, &response) else {

@@ -13,6 +13,9 @@ pub(crate) struct Config {
     pub api_key: String,
     pub base_url: String,
     pub model: String,
+    /// 快速模型：学习、摘要、记忆提取等后台小任务使用；留空即沿用 `model`
+    #[serde(default)]
+    pub fast_model: String,
     #[serde(default = "default_bot_name")]
     pub bot_name: String,
     #[serde(default = "default_prompts")]
@@ -92,6 +95,7 @@ impl Default for Config {
             api_key: String::new(),
             base_url: "https://api.deepseek.com".into(),
             model: "deepseek-chat".into(),
+            fast_model: String::new(),
             bot_name: default_bot_name(),
             prompts: default_prompts(),
             self_qq: 0,
@@ -116,6 +120,16 @@ impl Default for Config {
             auto_start_users: Vec::new(),
             auto_start_groups: Vec::new(),
             humanity: HumanityConfig::default(),
+        }
+    }
+}
+
+impl Config {
+    /// 后台小任务实际使用的模型名
+    pub(crate) fn fast_model_name(&self) -> &str {
+        match self.fast_model.trim() {
+            "" => &self.model,
+            fast => fast,
         }
     }
 }
@@ -688,5 +702,20 @@ impl Default for StickerConfig {
             max_reg_num: default_max_reg_num(),
             do_replace: default_do_replace(),
         }
+    }
+}
+#[cfg(test)]
+mod fast_model_tests {
+    use super::Config;
+
+    #[test]
+    fn blank_fast_model_falls_back_to_main_model() {
+        let mut cfg = Config {
+            fast_model: "  ".into(),
+            ..Config::default()
+        };
+        assert_eq!(cfg.fast_model_name(), cfg.model);
+        cfg.fast_model = " small ".into();
+        assert_eq!(cfg.fast_model_name(), "small");
     }
 }

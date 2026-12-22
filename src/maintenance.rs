@@ -407,7 +407,7 @@ fn generate_plan_entries(
     tool: ai::Tool,
     timeframe: schedule::Timeframe,
 ) -> Vec<schedule::GeneratedItem> {
-    let parsed = match ai::analyze_with_tools(context, instruction, &[tool]) {
+    let parsed = match ai::analyze_with_tools(ai::ModelTier::Main, context, instruction, &[tool]) {
         Ok(parsed) => parsed,
         Err(e) => {
             debug!(error = %e, timeframe = timeframe.label(), "schedule: 计划生成失败");

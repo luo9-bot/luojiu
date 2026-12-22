@@ -276,7 +276,7 @@ fn learn_batch(
     let content = format!("群聊消息:\n{}", lines.join("\n"));
 
     debug!(group_id, msg_count = batch.len(), "learner: starting");
-    let response = crate::ai::analyze(&prompt, &content).map_err(|e| e.to_string())?;
+    let response = crate::ai::analyze(crate::ai::ModelTier::Fast, &prompt, &content).map_err(|e| e.to_string())?;
     let json_str =
         crate::ai::extract_json(&response).ok_or_else(|| "模型输出里没有 JSON".to_string())?;
     let parsed = serde_json::from_str::<serde_json::Value>(&json_str)
@@ -383,7 +383,7 @@ fn infer_jargon_meaning(jargon: &str, context_lines: &[String]) -> String {
         context.join("\n")
     );
 
-    match crate::ai::analyze("", &prompt) {
+    match crate::ai::analyze(crate::ai::ModelTier::Fast, "", &prompt) {
         Ok(response) => {
             let trimmed = response.trim();
             if trimmed.is_empty() || trimmed.chars().count() > 60 {

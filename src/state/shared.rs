@@ -167,6 +167,7 @@ impl SharedState {
                 let prompt_clone = final_prompt.clone();
                 crate::logging::spawn(move || {
                     let compressed = crate::ai::analyze(
+                        crate::ai::ModelTier::Fast,
                         &crate::prompt::PromptManager::get().raw("history_attention"),
                         &prompt_clone,
                     );

@@ -125,6 +125,7 @@ const sections = [
       { key: 'api_key', label: 'API 密钥', type: 'string' },
       { key: 'base_url', label: 'API 地址', type: 'string' },
       { key: 'model', label: '模型名称', type: 'string' },
+      { key: 'fast_model', label: '快速模型(后台小任务，留空沿用主模型)', type: 'string' },
       { key: 'bot_name', label: 'Bot 名称', type: 'string' },
       { key: 'self_qq', label: 'Bot QQ 号', type: 'number' },
       { key: 'admin_qq', label: '管理员 QQ', type: 'number' },

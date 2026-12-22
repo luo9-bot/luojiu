@@ -198,14 +198,33 @@ pub(crate) fn chat(
     Ok(reply)
 }
 
+/// 分析任务走哪一档模型
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModelTier {
+    /// 主模型：判断结果直接决定她说不说、说什么
+    Main,
+    /// 快速模型：后台整理类小任务，慢一点贵一点都不值得
+    Fast,
+}
+
+impl ModelTier {
+    fn model_name(self, cfg: &config::Config) -> &str {
+        match self {
+            Self::Main => &cfg.model,
+            Self::Fast => cfg.fast_model_name(),
+        }
+    }
+}
+
 /// 用完整消息序列做一次轻量分析调用（可包含图片），返回文本
 pub(crate) fn analyze_messages(
+    tier: ModelTier,
     messages: Vec<ChatMessage>,
     prompt_name: &str,
 ) -> Result<String, String> {
     let cfg = config::get();
     let req = ChatRequest {
-        model: cfg.model.clone(),
+        model: tier.model_name(&cfg).to_string(),
         messages,
         frequency_penalty: 0.0,
         presence_penalty: 0.0,
@@ -222,8 +241,13 @@ pub(crate) fn analyze_messages(
 /// 轻量级 AI 分析调用 (记忆提取、情绪分析等)
 ///
 /// 使用更低的 max_tokens 和 temperature，快速返回结构化结果
-pub(crate) fn analyze(system_prompt: &str, user_content: &str) -> Result<String, String> {
+pub(crate) fn analyze(
+    tier: ModelTier,
+    system_prompt: &str,
+    user_content: &str,
+) -> Result<String, String> {
     analyze_messages(
+        tier,
         vec![
             ChatMessage::text("system", system_prompt),
             ChatMessage::text("user", user_content),
@@ -259,11 +283,13 @@ pub(crate) fn complete_messages(
 /// 如果 API 没有返回 tool_calls，fallback 到从文本中提取 JSON。
 /// 模型偶尔会忽略 tool_calls 直接返回文本，此时自动重试一次。
 pub(crate) fn analyze_with_tools(
+    tier: ModelTier,
     system_prompt: &str,
     user_content: &str,
     tools: &[Tool],
 ) -> Result<serde_json::Value, String> {
     let cfg = config::get();
+    let model = tier.model_name(&cfg);
 
     // 精简日志：只显示 tools、tool_choice 和 user content，跳过 system prompt
     let tools_summary: Vec<&str> = tools.iter().map(|t| t.function.name.as_str()).collect();
@@ -281,7 +307,7 @@ pub(crate) fn analyze_with_tools(
             ChatMessage::text("user", user_content),
         ];
         let req = ChatRequest {
-            model: cfg.model.clone(),
+            model: model.to_string(),
             messages,
             frequency_penalty: 0.0,
             presence_penalty: 0.0,
@@ -295,7 +321,7 @@ pub(crate) fn analyze_with_tools(
 
         debug!(
             attempt,
-            model = %cfg.model,
+            model = %model,
             tools = ?tools_summary,
             tool_choice = %req.tool_choice.as_ref().map(|v| v.to_string()).unwrap_or_default(),
             user_content = %user_content_preview,
@@ -308,7 +334,7 @@ pub(crate) fn analyze_with_tools(
             Err(error) => return Err(error.to_string()),
         };
         let prompt_name = tools_summary.first().copied().unwrap_or("analysis");
-        track_usage(&body, prompt_name, &cfg.model, false);
+        track_usage(&body, prompt_name, model, false);
 
         let choice = body
             .choices
