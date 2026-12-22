@@ -11,6 +11,7 @@ use std::time::Instant;
 use tracing::{debug, info, warn};
 
 use crate::conversation::observe::perceive_batch_message;
+use crate::conversation::quote::QuoteCandidate;
 use crate::util::MutexExt;
 use crate::voice::{self, GroupUtterance, VoiceAction};
 use crate::{ProcessingGuard, config, processing_users, read_shared_state, with_shared_state};
@@ -376,6 +377,7 @@ pub(crate) fn process_group_batch(group_id: u64, user_msgs: &[GroupBatch]) {
             true,
             false,
             true,
+            QuoteCandidate::find(user_msgs, crisis_focus.primary),
         );
         return;
     }
@@ -454,6 +456,7 @@ pub(crate) fn process_group_batch(group_id: u64, user_msgs: &[GroupBatch]) {
         addressed,
         quota_available,
         false,
+        QuoteCandidate::find(user_msgs, focus.primary),
     );
 }
 
@@ -489,6 +492,7 @@ fn speak_and_deliver_group(
     force_reply: bool,
     consume_quota_on_reply: bool,
     crisis: bool,
+    quote: Option<QuoteCandidate>,
 ) {
     let cfg = config::get();
     let max_history = cfg.conversation.max_history;
@@ -635,7 +639,19 @@ fn speak_and_deliver_group(
                 if consume_quota_on_reply {
                     crate::quota::check_and_consume(group_id);
                 }
-                finish_group_reply(group_id, primary, utterances, &reply);
+                // 台账里查不到说明那句话已被撤回或过期，就不引用
+                let quote = quote
+                    .and_then(|candidate| {
+                        candidate.resolve(
+                            crate::conversation::interruption::arrivals(group_id),
+                            cfg.conversation.quote_after_messages,
+                        )
+                    })
+                    .filter(|id| {
+                        let message = crate::recall::MessageRef::group(group_id, *id);
+                        crate::recall::quoted(message).is_some()
+                    });
+                finish_group_reply(group_id, primary, utterances, &reply, quote);
             }
         }
         VoiceAction::Silent => {
@@ -654,7 +670,13 @@ fn speak_and_deliver_group(
 }
 
 /// 群聊回复落地：发送 + 簿记
-fn finish_group_reply(group_id: u64, primary: u64, utterances: &[GroupUtterance], reply: &str) {
+fn finish_group_reply(
+    group_id: u64,
+    primary: u64,
+    utterances: &[GroupUtterance],
+    reply: &str,
+    quote: Option<u64>,
+) {
     // 去重：短时间内不发送相同回复
     if crate::runtime::reply_dedup::is_duplicate(group_id, reply) {
         info!(group_id, "dedup: 检测到重复回复，跳过发送");
@@ -669,7 +691,7 @@ fn finish_group_reply(group_id: u64, primary: u64, utterances: &[GroupUtterance]
         .map(|u| u.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    if !crate::sender::safe_send(group_id, primary, reply, &incoming) {
+    if !crate::sender::safe_send_quoting(group_id, primary, reply, &incoming, quote) {
         return;
     }
     info!(

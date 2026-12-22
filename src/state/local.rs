@@ -104,6 +104,8 @@ impl MessageBatch {
 pub(crate) struct TakenBatch {
     /// 合并后的消息文本
     pub messages: String,
+    /// 每条消息的 QQ 消息号（0 表示没有），引用回复用
+    pub message_ids: Vec<u64>,
     /// 每条消息对应的工作记忆写入时间戳（秒）
     pub entry_ids: Vec<u64>,
     /// 每条消息的到达时刻（秒）
@@ -255,6 +257,7 @@ impl BatchBuffer {
                 .map(|line| line.text.as_str())
                 .collect::<Vec<_>>()
                 .join("\n"),
+            message_ids: batch.lines.iter().map(|line| line.message_id).collect(),
             entry_ids: batch.lines.iter().map(|line| line.entry_id).collect(),
             arrived_at: batch.lines.iter().map(|line| line.arrived_at).collect(),
             arrived_at_ms: batch.lines.iter().map(|line| line.arrived_at_ms).collect(),

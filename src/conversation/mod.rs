@@ -8,6 +8,7 @@ pub(crate) mod history;
 pub(crate) mod image_context;
 pub(crate) mod interruption;
 pub(crate) mod budget;
+pub(crate) mod quote;
 pub(crate) mod observe;
 pub(crate) mod perception;
 pub(crate) mod turn;
