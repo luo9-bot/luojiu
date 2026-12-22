@@ -10,7 +10,6 @@ use serde_json::Value;
 
 use crate::config;
 
-const DEFAULT_MAX_AUDIO_BYTES: usize = 20 * 1024 * 1024;
 static BOUNDARY_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug)]
@@ -96,7 +95,11 @@ pub(crate) fn transcribe_audio_bytes(
         )));
     }
 
-    let value: Value = serde_json::from_str(&response_body)
+    parse_transcript(&response_body)
+}
+
+fn parse_transcript(response_body: &str) -> Result<String, SpeechError> {
+    let value: Value = serde_json::from_str(response_body)
         .map_err(|error| SpeechError::InvalidResponse(error.to_string()))?;
     let transcript = value
         .get("text")
@@ -193,9 +196,15 @@ mod tests {
 
     #[test]
     fn transcript_parser_accepts_standard_text_and_compatible_alias() {
-        let standard: Value = serde_json::json!({"text":"  hello  "});
-        let alias: Value = serde_json::json!({"transcription":"你好"});
-        assert_eq!(standard.get("text").and_then(Value::as_str).unwrap().trim(), "hello");
-        assert_eq!(alias.get("transcription").and_then(Value::as_str).unwrap(), "你好");
+        assert_eq!(parse_transcript(r#"{"text":"  hello  "}"#).unwrap(), "hello");
+        assert_eq!(parse_transcript(r#"{"transcription":"你好"}"#).unwrap(), "你好");
+        assert!(matches!(
+            parse_transcript(r#"{"text":"  "}"#),
+            Err(SpeechError::NoTranscript)
+        ));
+        assert!(matches!(
+            parse_transcript("not-json"),
+            Err(SpeechError::InvalidResponse(_))
+        ));
     }
 }
