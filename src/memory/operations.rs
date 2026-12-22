@@ -70,9 +70,9 @@ pub(crate) fn change_lifecycle(user_id: u64, index: usize, action: &str) -> Resu
         }
         let removed = memory.entries.remove(index);
         crate::memory::vector_store::remove_vector(&removed.content);
-        crate::archive::archive_long_term_memory(user_id, vec![removed]);
+        let removed_content = removed.content.clone();
         crate::memory::store::save_user_memory(user_id, &memory);
-        super::ops_log::record("purge", user_id, 0, "memory", "normal", "永久清除回收站记忆");
+        super::ops_log::record("purge", user_id, 0, &removed_content, "normal", "永久清除回收站记忆");
         return Ok("已永久清除");
     }
 
