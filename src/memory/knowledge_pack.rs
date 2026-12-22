@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 const SCHEMA_VERSION: u32 = 1;
 const MAX_PACK_BYTES: usize = 8 * 1024 * 1024;
@@ -113,13 +114,14 @@ pub(crate) fn search(query: &str, scope: SessionScope, versions: Option<&HashSet
     let packs: Vec<_> = list().into_iter().filter(|p| visible(&p.visibility, scope))
         .filter(|p| versions.is_none_or(|v| v.contains(&format!("{}@{}", p.id, p.version)))).collect();
     let mut docs = Vec::new();
-    let mut locations: HashMap<String, (String, String, String, usize, Vec<String>)> = HashMap::new();
+    let mut locations: HashMap<String, (String, String, String, usize, Arc<Vec<String>>)> = HashMap::new();
     for pack in packs {
         for doc in pack.documents {
-            for (index, paragraph) in doc.paragraphs.iter().enumerate() {
+            let paragraphs = Arc::new(doc.paragraphs);
+            for (index, paragraph) in paragraphs.iter().enumerate() {
                 let key = format!("{}:{}:{}:{}", pack.id, pack.version, doc.id, index);
                 docs.push((key.clone(), paragraph.clone()));
-                locations.insert(key, (pack.id.clone(), pack.version.clone(), doc.id.clone(), index, doc.paragraphs.clone()));
+                locations.insert(key, (pack.id.clone(), pack.version.clone(), doc.id.clone(), index, Arc::clone(&paragraphs)));
             }
         }
     }
