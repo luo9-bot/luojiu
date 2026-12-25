@@ -108,6 +108,7 @@ import LogsView from './views/LogsView.vue'
 import CommitmentsView from './views/CommitmentsView.vue'
 import RemindersView from './views/RemindersView.vue'
 import RequestsView from './views/RequestsView.vue'
+import KnowledgePacksView from './views/KnowledgePacksView.vue'
 
 const I = {
   core: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.5"/><circle cx="10" cy="10" r="3" stroke="currentColor" stroke-width="1.5"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
@@ -136,6 +137,7 @@ const I = {
   logs: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><rect x="3" y="3" width="14" height="14" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M6 7h8M6 10h8M6 13h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
   commitment: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><rect x="4" y="3" width="12" height="14" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M7 7.5l2 2 4-4M7 13h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   request: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><rect x="3" y="5" width="14" height="11" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M3 7l7 5 7-5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="15.5" cy="5" r="2" fill="currentColor"/></svg>',
+  knowledge: '<svg viewBox="0 0 20 20" fill="none" width="18" height="18"><path d="M4 3h9a2 2 0 012 2v12H6a2 2 0 01-2-2V3z" stroke="currentColor" stroke-width="1.5"/><path d="M4 5a2 2 0 012-2h9M7 7h5M7 10h5M7 13h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
 }
 
 const loggedIn = ref(false)
@@ -173,6 +175,7 @@ const tabs = [
   { id: 'emotion', name: '情绪', group: '数据', icon: I.emotion, desc: '情绪状态', comp: EmotionView },
   { id: 'humanity', name: '人性化', group: '数据', icon: I.humanity, desc: '人性化状态监控', comp: HumanityView },
   { id: 'relationships', name: '关系', group: '数据', icon: I.relationships, desc: '关系动力学', comp: RelationshipsView },
+  { id: 'knowledge-packs', name: '知识包', group: '数据', icon: I.knowledge, desc: '可引用外部知识包：导入、导出、检索与删除', comp: KnowledgePacksView },
   { id: 'requests', name: '申请', group: '系统', icon: I.request, desc: '好友申请与群邀请，等她点头', comp: RequestsView },
   { id: 'blocklist', name: '黑名单', group: '系统', icon: I.blocklist, desc: '用户管理', comp: BlocklistView },
   { id: 'anti-injection', name: '防注入', group: '系统', icon: I['anti-injection'], desc: '安全防护', comp: AntiInjectionView },

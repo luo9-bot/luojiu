@@ -545,6 +545,36 @@ admin:
 需在 NapCat 启用 `enableLocalFile2Url` 以返回 Base64，或提供插件可访问的 URL。
 表情包描述继续经过现有防注入检查，并沿用现有记忆和表情包缓存流程。
 
+## 知识包
+
+知识包是可版本化的外部参考资料，独立于用户个人记忆：
+
+- 保存在 `data/plugin_ai_chat/knowledge_packs/<id>__<version>.json`；导入后立即生效，不需要重启。
+- 可见性由 `visibility` 决定：`{"kind":"public"}` 对所有会话生效，`{"kind":"user","user_id":12345}` 只对该用户的私聊与群聊生效，`{"kind":"group","group_id":67890}` 只对该群生效。
+- 群聊按群号与主要说话人、私聊按用户，在每轮对话输入前从可见知识包里做 BM25 段落检索（最多 3 段），命中的段落与前后文随本轮输入交给她；要求引用时标注 `[来源: pack_id@version / document_id#段落序号]`，资料内容不写入用户记忆。
+- WebUI「数据 → 知识包」可查看已安装包、导入普通 JSON 或带 SHA-256 校验的 bundle、导出 bundle、按用户/群/版本测试检索以及删除指定版本。
+
+最小知识包 JSON：
+
+```json
+{
+  "schema_version": 1,
+  "id": "campus-guide",
+  "version": "1.0.0",
+  "title": "校园指南",
+  "visibility": {"kind": "public"},
+  "documents": [
+    {
+      "id": "library",
+      "title": "图书馆",
+      "paragraphs": ["图书馆开放时间为 8:00-22:00。", "考试周延长到 23:00。"]
+    }
+  ]
+}
+```
+
+限制：单个包不超过 8 MiB、最多 2000 篇文档与 50000 个段落，单段 1~32768 字节；`id` 只能包含 ASCII 字母、数字、`-`、`_`，`version` 还可包含 `.` 与 `+`。bundle 由导出的 `manifest`（记录文档数、内容字节数、SHA-256）与 `payload` 组成，导入时会校验完整性。
+
 ## 扩展中心
 
 插件内置扩展注册表，所有可管理能力都用 manifest 描述。当前内置能力包括对话核心、
