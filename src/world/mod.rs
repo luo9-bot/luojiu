@@ -7,6 +7,8 @@
 //! - 开播/下播是**真实状态转变**，转述入流，并作为「感官唤醒」挂进意图堆
 //! - 直播中的弹幕是**真实素材**，递给正在看的她（[`crate::activity`]），
 //!   她说到这件事时引用的细节是真的，不是编的
+//! - 看直播期间按 `world.watch_glance_secs` 的节奏写「看一眼」感官入流
+//!   （[`crate::activity::glance_live`]）：此刻现场 + 上次之后新看到的弹幕
 //! - 她没在看的时候，弹幕不入流——不在场就听不到，这是诚实
 //!
 //! 铁律（沿用感官层纪律）：
@@ -516,14 +518,17 @@ fn dispatch_room(
     if state.is_live() {
         let unames: Vec<String> = danmaku.iter().map(|d| d.uname.clone()).collect();
         model::note_live_tick(room_id, state.online, &unames, now);
-    }
 
-    // 弹幕素材：递给正在看这个房间的她（她没在看就什么都没有——不在场听不到）
-    if !danmaku.is_empty() {
-        let lines: Vec<String> = danmaku.iter().filter_map(render_danmaku_line).collect();
-        if !lines.is_empty() {
-            crate::activity::note_world_facts(room_id, &lines);
+        // 弹幕素材：递给正在看这个房间的她（她没在看就什么都没有——不在场听不到）
+        if !danmaku.is_empty() {
+            let lines: Vec<String> = danmaku.iter().filter_map(render_danmaku_line).collect();
+            if !lines.is_empty() {
+                crate::activity::note_world_facts(room_id, &lines);
+            }
         }
+
+        // 看直播中途的「看一眼」：她正在看这个房间时，把此刻现场与新素材记进意识流
+        crate::activity::glance_live(room_id, name, &state.brief());
     }
 }
 

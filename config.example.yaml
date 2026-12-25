@@ -472,5 +472,7 @@ notice:
 world:
   enabled: true
   poll_interval_secs: 60
+  # 看直播时每隔多少秒把「看一眼」现场写进意识流（0 关闭；小于 60 按 60）
+  watch_glance_secs: 600
   announce_group: 0
   live_rooms: []

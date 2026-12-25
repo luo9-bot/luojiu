@@ -347,6 +347,9 @@ pub(crate) struct WorldConfig {
     /// 巡视节奏（秒，下限 30）
     #[serde(default = "default_world_poll_interval")]
     pub poll_interval_secs: u64,
+    /// 看直播时每隔多久记一次「看一眼」（秒，0 表示不记；小于 60 按 60）
+    #[serde(default = "default_world_watch_glance_secs")]
+    pub watch_glance_secs: u64,
     /// 开播时允许她主动发言的群（0 表示只写入感官）
     #[serde(default)]
     pub announce_group: u64,
@@ -368,6 +371,7 @@ impl Default for WorldConfig {
             enabled: true,
             live_rooms: Vec::new(),
             poll_interval_secs: default_world_poll_interval(),
+            watch_glance_secs: default_world_watch_glance_secs(),
             announce_group: 0,
         }
     }
@@ -375,6 +379,10 @@ impl Default for WorldConfig {
 
 fn default_world_poll_interval() -> u64 {
     60
+}
+
+fn default_world_watch_glance_secs() -> u64 {
+    600
 }
 
 /// 提醒配置

@@ -10,7 +10,8 @@
 //!    真的停下（表达与回神两条路径共用），不再从她的话里猜
 //! 2. **有真实素材**：看直播时，[`crate::world`] 递进来的是真实房间的
 //!    标题、在线人数、真实弹幕——她说起这件事时引用的细节是真的；
-//!    停下时素材汇成一条经历入流，供回忆与日记引用
+//!    看着的时候还会按 `world.watch_glance_secs` 的节奏把此刻现场写进
+//!    意识流（[`glance_live`]）；停下时素材汇成一条经历入流，供回忆与日记引用
 //! 3. **有代价**：活动占用她的注意力（[`occupancy`]）——回消息变慢、
 //!    话变短、被打断是常态。手上有事的人不会永远秒回
 //!
@@ -168,12 +169,20 @@ pub(crate) struct ActivitySession {
     /// 真实素材（世界层递进来的转述行，原文保存）
     #[serde(default)]
     pub facts: Vec<String>,
+    /// 上次「看一眼」的时刻（0 = 旧数据里还没有这个字段，按开始时刻算）
+    #[serde(default)]
+    pub last_look_at: u64,
+    /// `facts` 里已经看到第几条（旧数据为 0，下一眼会把存着的素材一起看）
+    #[serde(default)]
+    pub looked_facts: usize,
 }
 
 /// 会话素材上限：够她引用，不撑爆 prompt
 const FACT_CAP: usize = 24;
 /// prompt 里带几行素材：带太多就成了逐字转播
 const FACTS_IN_PROMPT: usize = 6;
+/// 一次「看一眼」最多带几条新弹幕进意识流（整段素材仍留在会话里）
+const LOOK_FACTS_IN_STREAM: usize = 3;
 
 impl ActivitySession {
     fn new(kind: ActivityKind, title: String, room_id: Option<u64>, now: u64) -> Self {
@@ -184,6 +193,8 @@ impl ActivitySession {
             started_at: now,
             expires_at: now + kind.default_duration(),
             facts: Vec::new(),
+            last_look_at: now,
+            looked_facts: 0,
         }
     }
 
@@ -213,7 +224,57 @@ impl ActivitySession {
         if self.facts.len() > FACT_CAP {
             let drop = self.facts.len() - FACT_CAP;
             self.facts.drain(..drop);
+            // 游标跟着素材一起回退：旧素材被挤掉后不把新素材误算成看过的
+            self.looked_facts = self.looked_facts.saturating_sub(drop);
         }
+    }
+
+    /// 看直播的「看一眼」到点没有：到点就记下这次看的时刻并取出上次之后的新素材
+    ///
+    /// `interval` 为 0 表示关闭；小于 60 秒按 60 秒。旧会话没有 `last_look_at`
+    /// 时以开始时刻为基准，避免升级后一上来就补发。
+    fn take_look(&mut self, now: u64, interval: u64) -> Option<Vec<String>> {
+        if self.kind != ActivityKind::WatchLive || interval == 0 {
+            return None;
+        }
+        let base = if self.last_look_at == 0 {
+            self.started_at
+        } else {
+            self.last_look_at
+        };
+        if now.saturating_sub(base) < interval.max(60) {
+            return None;
+        }
+        self.last_look_at = now;
+        let start = self.looked_facts.min(self.facts.len());
+        let fresh = self.facts[start..].to_vec();
+        self.looked_facts = self.facts.len();
+        Some(fresh)
+    }
+
+    /// 「看一眼」入意识流的一行机械转述：多久了、此刻现场是什么、刚看到什么
+    fn look_line(&self, now: u64, name: &str, brief: &str, fresh: &[String]) -> String {
+        let minutes = self.elapsed_secs(now).div_ceil(60).max(1);
+        let name = crate::world::sanitize_prompt_input(name, 32)
+            .unwrap_or_else(|| "直播间".to_string());
+        let brief = crate::world::sanitize_prompt_input(brief, 120).unwrap_or_default();
+        let mut line = format!(
+            "[看直播·{name} {}] 看了 {minutes} 分钟：{brief}",
+            util::hh_mm(now)
+        );
+        let sample: Vec<String> = fresh
+            .iter()
+            .rev()
+            .take(LOOK_FACTS_IN_STREAM)
+            .filter_map(|fact| crate::world::sanitize_prompt_input(fact, 100))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if !sample.is_empty() {
+            line.push_str(&format!("；刚看到 {}", sample.join(" / ")));
+        }
+        line
     }
 }
 
@@ -390,6 +451,32 @@ pub(crate) fn note_world_facts(room_id: u64, lines: &[String]) {
     });
 }
 
+/// 看直播中途的「看一眼」：到点就把正在看的房间此刻的真实概况与上次之后
+/// 新看到的素材记成一条感官入流。
+///
+/// 只在 `world.watch_glance_secs`（0 关闭）到点且她正在看**同一个房间**时发生；
+/// 由既有世界巡视线程调用，不新增线程、不调用模型。
+pub(crate) fn glance_live(room_id: u64, name: &str, brief: &str) {
+    let interval = config::get().world.watch_glance_secs;
+    let now = util::now_secs();
+    let line = with_store(|store| {
+        let session = store.current.as_mut()?;
+        if session.room_id != Some(room_id) {
+            return None;
+        }
+        let fresh = session.take_look(now, interval)?;
+        let line = session.look_line(now, name, brief, &fresh);
+        util::save_at(&store_path(), "activity", store);
+        Some(line)
+    });
+    if let Some(line) = line {
+        crate::mind::stream::push(crate::mind::stream::StreamEvent::new(
+            crate::mind::stream::StreamKind::Sensation,
+            line,
+        ));
+    }
+}
+
 // ── 呈现与占用 ──────────────────────────────────────────────────
 
 /// prompt 里的"你正在做的事"块（体验呈现，不带行为指令）
@@ -533,5 +620,69 @@ mod tests {
         let mut bare = session(ActivityKind::Other, 0);
         bare.title = String::new();
         assert_eq!(bare.describe_line(), "手上的事");
+    }
+
+    #[test]
+    fn look_fires_on_its_own_clock_and_only_while_watching() {
+        let start = 1_000_000;
+        let mut s = session(ActivityKind::WatchLive, start);
+        s.push_fact("甲".into());
+        assert!(s.take_look(start + 599, 600).is_none(), "没到点不看");
+        let fresh = s.take_look(start + 600, 600).expect("到点看一眼");
+        assert_eq!(fresh, vec!["甲".to_string()]);
+        assert!(s.take_look(start + 900, 600).is_none(), "看完重新计时");
+        s.push_fact("乙".into());
+        let fresh = s.take_look(start + 1200, 600).expect("下一眼");
+        assert_eq!(fresh, vec!["乙".to_string()], "只带上一次之后新看到的");
+        let mut other = session(ActivityKind::Gaming, start);
+        assert!(other.take_look(start + 7200, 600).is_none(), "只有看直播有这个节奏");
+        assert!(s.take_look(start + 1800, 0).is_none(), "间隔 0 关闭");
+    }
+
+    #[test]
+    fn old_session_without_look_fields_starts_from_watch_start() {
+        let start = 1_000_000;
+        let mut s = session(ActivityKind::WatchLive, start);
+        s.last_look_at = 0;
+        assert!(s.take_look(start + 599, 600).is_none());
+        assert!(s.take_look(start + 600, 600).is_some());
+    }
+
+    #[test]
+    fn look_marker_survives_fact_trimming() {
+        let start = 1_000_000;
+        let mut s = session(ActivityKind::WatchLive, start);
+        for i in 0..FACT_CAP {
+            s.push_fact(format!("旧{i}"));
+        }
+        let _ = s.take_look(start + 600, 600).expect("到点");
+        for i in 0..10 {
+            s.push_fact(format!("新{i}"));
+        }
+        let fresh = s.take_look(start + 1200, 600).expect("到点");
+        assert_eq!(fresh.len(), 10, "只算上次之后新到的");
+        assert!(fresh[0].contains("新0"), "{fresh:?}");
+        assert!(fresh[9].contains("新9"), "{fresh:?}");
+    }
+
+    #[test]
+    fn look_line_reports_when_where_and_what() {
+        let start = 1_000_000;
+        let s = session(ActivityKind::WatchLive, start);
+        let bare = s.look_line(start + 600, "七海", "《深夜电台》在线 120 人", &[]);
+        assert!(bare.contains("[看直播·七海 "), "{bare}");
+        assert!(bare.contains("看了 10 分钟"), "{bare}");
+        assert!(bare.contains("《深夜电台》在线 120 人"), "{bare}");
+        assert!(!bare.contains("刚看到"), "{bare}");
+        let fresh = vec![
+            "甲".to_string(),
+            "乙".to_string(),
+            "丙".to_string(),
+            "丁".to_string(),
+        ];
+        let line = s.look_line(start + 600, "七海", "《深夜电台》", &fresh);
+        assert!(line.contains("刚看到"), "{line}");
+        assert!(line.contains("乙") && line.contains("丁"), "只带最近三条：{line}");
+        assert!(!line.contains("甲"), "不把整段素材搬进流：{line}");
     }
 }
