@@ -225,6 +225,7 @@ mod tests {
         GroupUtterance {
             user_id,
             text: text.to_string(),
+            message_ids: Vec::new(),
             images: Vec::new(),
             at_targets: Vec::new(),
             ts,
@@ -244,6 +245,7 @@ mod tests {
         GroupUtterance {
             user_id,
             text: normalized.to_string(),
+            message_ids: Vec::new(),
             images: Vec::new(),
             at_targets: at_targets(raw),
             ts,

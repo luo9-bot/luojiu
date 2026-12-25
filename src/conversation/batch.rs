@@ -30,15 +30,20 @@ fn chronological(list: &mut [GroupBatch]) {
 /// 群聊批次按群号归堆（一次决策看完整个群的这段话）
 type GroupedBatches = HashMap<u64, Vec<GroupBatch>>;
 
-/// 按对话流分开：群聊归堆到群号，私聊散给个人
-fn split_by_stream(ready: Vec<GroupBatch>) -> (GroupedBatches, Vec<(u64, String)>) {
+/// 按对话流分开：群聊归堆到群号，私聊散给个人（连同消息号，供 AI 选引用目标）
+fn split_by_stream(
+    ready: Vec<GroupBatch>,
+) -> (GroupedBatches, Vec<(u64, String, Vec<i64>)>) {
     ready.into_iter().fold(
         (HashMap::new(), Vec::new()),
         |(mut groups, mut privates), batch| {
             if batch.group_id > 0 {
                 groups.entry(batch.group_id).or_default().push(batch);
             } else {
-                privates.push((batch.user_id, batch.taken.messages));
+                let GroupBatch {
+                    user_id, taken, ..
+                } = batch;
+                privates.push((user_id, taken.messages, taken.message_ids));
             }
             (groups, privates)
         },
@@ -101,11 +106,13 @@ pub(crate) fn process_expired_batches() {
     let (group_msgs, private_batches) = split_by_stream(ready);
 
     // 处理私聊批次 (独立线程，不阻塞主循环)
-    private_batches.into_iter().for_each(|(user_id, messages)| {
-        crate::logging::spawn(move || {
-            process_message(user_id, &messages);
+    private_batches
+        .into_iter()
+        .for_each(|(user_id, messages, message_ids)| {
+            crate::logging::spawn(move || {
+                process_message(user_id, &messages, &message_ids);
+            });
         });
-    });
 
     // 处理群聊批次: 通过消息队列串行化处理，避免并发混乱
     group_msgs

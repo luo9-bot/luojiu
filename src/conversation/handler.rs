@@ -42,7 +42,7 @@ fn mark_silence(group_id: u64) {
 // ── 私聊 ────────────────────────────────────────────────────────
 
 /// 私聊消息处理：感知 → 表达 → 落地
-pub(crate) fn process_message(user_id: u64, message: &str) {
+pub(crate) fn process_message(user_id: u64, message: &str, message_ids: &[i64]) {
     // 标记用户为处理中，防止并发处理同一用户的消息
     {
         let mut processing = processing_users().lock_recover();
@@ -133,6 +133,7 @@ pub(crate) fn process_message(user_id: u64, message: &str) {
     let action = voice::speak_private(
         user_id,
         &ai_message,
+        message_ids,
         &perceived.images,
         &history,
         extra_system.as_deref(),
@@ -146,12 +147,12 @@ pub(crate) fn process_message(user_id: u64, message: &str) {
     }
     match action {
         VoiceAction::Failed => {}
-        VoiceAction::Reply(reply) => {
+        VoiceAction::Reply { text: reply, quote } => {
             crate::mind::stream::push(
                 crate::mind::StreamEvent::new(crate::mind::StreamKind::Acted, reply.clone())
                     .with_about(user_id),
             );
-            finish_private_reply(user_id, &ai_message, &reply);
+            finish_private_reply(user_id, &ai_message, &reply, quote);
         }
         VoiceAction::Silent => {
             // 沉默也是一次被记录的决策（私聊关系里，沉默有分量）
@@ -168,8 +169,16 @@ pub(crate) fn process_message(user_id: u64, message: &str) {
 }
 
 /// 私聊回复落地：发送 + 簿记
-fn finish_private_reply(user_id: u64, user_message: &str, reply: &str) {
-    if !crate::sender::safe_send(0, user_id, reply, user_message) {
+fn finish_private_reply(
+    user_id: u64,
+    user_message: &str,
+    reply: &str,
+    quote: Option<i64>,
+) {
+    let quote = quote.filter(|id| {
+        crate::recall::quoted(crate::recall::MessageRef::private(*id)).is_some()
+    });
+    if !crate::sender::safe_send_quoting(0, user_id, reply, user_message, quote) {
         return;
     }
     info!(user_id, reply, "voice: private reply sent");
@@ -297,6 +306,7 @@ fn group_utterances(group_id: u64, user_msgs: &[GroupBatch]) -> Vec<GroupUtteran
                 user_id: batch.user_id,
                 // perceive_batch_message 已把 CQ 富文本归一、把 @ 还原成人名
                 text: renumber_group_images(&perceived.text, &mut next_image),
+                message_ids: batch.taken.message_ids.clone(),
                 images: perceived.images,
                 // @ 的判定必须走原始文本，归一化后 parse 不出 `[CQ:at,qq=…]`
                 at_targets: crate::conversation::turn::at_targets(&batch.taken.messages),
@@ -347,6 +357,7 @@ pub(crate) fn process_group_batch(group_id: u64, user_msgs: &[GroupBatch]) {
             crisis_utterances.push(GroupUtterance {
                 user_id: *user_id,
                 text: renumber_group_images(&perceived.text, &mut crisis_next_image),
+                message_ids: batch.taken.message_ids.clone(),
                 images: perceived.images,
                 // @ 必须从原始文本取：perceive 已把 CQ 码还原成人名
                 at_targets: crate::conversation::turn::at_targets(messages),
@@ -487,7 +498,7 @@ fn speak_and_deliver_group(
     force_reply: bool,
     consume_quota_on_reply: bool,
     crisis: bool,
-    quote: Option<QuoteCandidate>,
+    quote_candidate: Option<QuoteCandidate>,
 ) {
     let cfg = config::get();
     let max_history = cfg.conversation.max_history;
@@ -609,7 +620,7 @@ fn speak_and_deliver_group(
     }
     match action {
         VoiceAction::Failed => crate::mind::recall::release_turn(&recall_ids),
-        VoiceAction::Reply(reply) => {
+        VoiceAction::Reply { text: reply, quote: ai_quote } => {
             // 概率式中断：生成完、开口前的最后一刻，若处理期间涌进大量新消息，
             // 话题可能已经变了——把到嘴边的话咽回去，带着最新消息重新看一眼
             let swallowed = !force_reply
@@ -634,17 +645,25 @@ fn speak_and_deliver_group(
                 if consume_quota_on_reply {
                     crate::quota::check_and_consume(group_id);
                 }
-                // 台账里查不到说明那句话已被撤回或过期，就不引用
-                let quote = quote
-                    .and_then(|candidate| {
-                        candidate.resolve(
-                            crate::conversation::interruption::arrivals(group_id),
-                            cfg.conversation.quote_after_messages,
-                        )
-                    })
+                // AI 明确选的引用消息号优先；没指定时沿用隔条自动引用兜底。
+                // 两种都要在台账里仍查得到：被撤回或过期的就不引用。
+                let quote = ai_quote
                     .filter(|id| {
                         let message = crate::recall::MessageRef::group(group_id, *id);
                         crate::recall::quoted(message).is_some()
+                    })
+                    .or_else(|| {
+                        quote_candidate
+                            .and_then(|candidate| {
+                                candidate.resolve(
+                                    crate::conversation::interruption::arrivals(group_id),
+                                    cfg.conversation.quote_after_messages,
+                                )
+                            })
+                            .filter(|id| {
+                                let message = crate::recall::MessageRef::group(group_id, *id);
+                                crate::recall::quoted(message).is_some()
+                            })
                     });
                 finish_group_reply(group_id, primary, utterances, &reply, quote);
             }

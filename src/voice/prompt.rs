@@ -58,6 +58,30 @@ pub(super) fn display_name(user_id: u64, group_id: u64) -> String {
     crate::person_info::get_display_name(user_id, group_id).unwrap_or_else(|| "群友".to_string())
 }
 
+/// 消息号后缀：`（消息号：1161388819、573209772）`；0 表示没有身份，不展示
+pub(super) fn quote_id_suffix(ids: &[i64]) -> String {
+    let ids: Vec<String> = ids
+        .iter()
+        .filter(|id| **id != 0)
+        .map(i64::to_string)
+        .collect();
+    if ids.is_empty() {
+        String::new()
+    } else {
+        format!("（消息号：{}）", ids.join("、"))
+    }
+}
+
+/// 给模型的引用说明；只在消息确实带消息号时追加
+pub(super) const QUOTE_HINT: &str =
+    "要引用回复某条消息时，调用 say 工具并把 reply_to 填成那条消息的消息号；不引用就直接输出要说的话。";
+
+/// 私聊里把本轮消息号列出来（正文已经合并在「刚刚发生」里）
+pub(super) fn quote_ids_block(ids: &[i64]) -> Option<String> {
+    let suffix = quote_id_suffix(ids);
+    (!suffix.is_empty()).then(|| format!("# 这轮对方的消息{suffix}\n{QUOTE_HINT}"))
+}
+
 /// 场景一句话 + darling/强制回应备注
 ///
 /// 群聊场景不只罗列在场者，还要说清"这条是冲谁来的"：谁点了她的名、
@@ -213,4 +237,23 @@ pub(super) fn group_history_block(group_id: u64, current_count: usize) -> Option
             lines.join("\n")
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quote_ids_skip_zero_and_join() {
+        assert_eq!(quote_id_suffix(&[]), "");
+        assert_eq!(quote_id_suffix(&[0]), "");
+        assert_eq!(
+            quote_id_suffix(&[1161388819, -7]),
+            "（消息号：1161388819、-7）"
+        );
+        assert!(quote_ids_block(&[0]).is_none());
+        let block = quote_ids_block(&[5]).expect("有消息号");
+        assert!(block.contains("# 这轮对方的消息（消息号：5）"));
+        assert!(block.contains("say"));
+    }
 }

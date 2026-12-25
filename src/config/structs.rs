@@ -195,7 +195,7 @@ pub(crate) struct ConversationConfig {
     /// 随请求发送的历史上限（估算 token），超出部分从最旧处裁掉
     #[serde(default = "default_history_token_budget")]
     pub history_token_budget: usize,
-    /// 她回的那句话后面隔了这么多条别人的消息时，回复带上引用；0 从不引用
+    /// AI 没有指定引用时，她回的那句话后面隔了这么多条别人的消息才自动带引用；0 关闭自动兜底（AI 仍可用 say 主动引用）
     #[serde(default = "default_quote_after_messages")]
     pub quote_after_messages: u32,
     /// 聚合静默窗口 (毫秒)：一个对话流安静这么久，就算"这段话说完了"，

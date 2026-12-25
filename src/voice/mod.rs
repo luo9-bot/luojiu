@@ -82,8 +82,8 @@ fn report_silence(scope: &str, cause: &SilenceCause, id: u64) {
 pub(crate) enum VoiceAction {
     /// 模型调用失败或输出不可用；这一轮可以重试。
     Failed,
-    /// 她要说的话（可能是多条，用 |^| 或换行分隔）
-    Reply(String),
+    /// 她要说的话（可能是多条，用 |^| 或换行分隔）；quote 是 AI 选的引用消息号
+    Reply { text: String, quote: Option<i64> },
     /// 这一轮她选择沉默
     Silent,
 }
@@ -156,6 +156,8 @@ pub(crate) struct GroupUtterance {
     pub user_id: u64,
     /// 感知内容（已剥离 CQ 码的正文，图片占位保留）
     pub text: String,
+    /// 这批消息的 QQ 消息号（有符号，0 表示没有），按原文顺序，供 AI 选引用目标
+    pub message_ids: Vec<i64>,
     /// 这条消息附带的普通图片源，直传主模型多模态
     pub images: Vec<String>,
     /// 这条消息 @ 到的 QQ 号
@@ -175,8 +177,8 @@ pub(crate) struct GroupUtterance {
 /// 回神的行动产物
 #[derive(Debug)]
 pub(crate) enum WakeAction {
-    /// 说一句话（reply_to = 引用的消息 id）
-    Speak { text: String, reply_to: Option<u64> },
+    /// 说一句话（reply_to = 引用的消息号，可为负）
+    Speak { text: String, reply_to: Option<i64> },
     /// 这一轮只想想，没说话
     Silent,
 }
@@ -197,8 +199,9 @@ mod tools;
 
 pub(crate) use tools::take_last_plan;
 use tools::{
-    catch_up_tool, do_activity_tool, execute_do_activity, execute_plan_tool, execute_tool,
-    finish_tool, plan_next_tool, plan_tools, say_tool, voice_tools,
+    capture_say, catch_up_tool, do_activity_tool, execute_do_activity, execute_plan_tool,
+    execute_tool, finish_tool, parse_say_action, plan_next_tool, plan_tools, say_tool,
+    voice_tools,
 };
 
 pub(crate) mod digest;
@@ -207,7 +210,10 @@ mod asides;
 mod review;
 
 pub(super) use prompt::{PLAN_IN_TOOL_LINES, plan_block};
-use prompt::{build_system, display_name, group_history_block, scene_line, stream_user_content, style_block};
+use prompt::{
+    QUOTE_HINT, build_system, display_name, group_history_block, quote_id_suffix, quote_ids_block,
+    scene_line, stream_user_content, style_block,
+};
 
 
 // ── 群聊 ────────────────────────────────────────────────────────
@@ -234,13 +240,20 @@ pub(crate) fn speak_group(
         ids
     };
 
+    let quote_allowed: Vec<i64> = utterances
+        .iter()
+        .flat_map(|u| u.message_ids.iter().copied())
+        .filter(|id| *id != 0)
+        .collect();
     let new_lines: Vec<String> = utterances
         .iter()
         .map(|u| {
             // QQ 号是唯一身份，display_name 只是辅助阅读；即使两个群友同名，
             // 模型也能通过 QQ 号稳定区分他们。
             let speaker = format!("[QQ:{}|{}]", u.user_id, display_name(u.user_id, group_id));
-            mind::transcribe_message(&speaker, u.ts, &u.text, false)
+            let mut line = mind::transcribe_message(&speaker, u.ts, &u.text, false);
+            line.push_str(&quote_id_suffix(&u.message_ids));
+            line
         })
         .collect();
 
@@ -254,6 +267,10 @@ pub(crate) fn speak_group(
     if let Some(block) = mind::persons::context_block(&involved) {
         system.push_str("\n\n");
         system.push_str(&block);
+    }
+    if !quote_allowed.is_empty() {
+        system.push_str("\n\n");
+        system.push_str(QUOTE_HINT);
     }
     let new_perceptions = new_lines.join("\n");
     let mut user_content = stream_user_content(&new_perceptions);
@@ -320,6 +337,7 @@ pub(crate) fn speak_group(
 
     let tools = voice_tools();
     let images = crate::vision::prepare_chat_images(&turn_images);
+    let captured_say: RefCell<Option<(String, Option<i64>)>> = RefCell::new(None);
 
     let result = run_tool_loop(
         &system,
@@ -328,8 +346,19 @@ pub(crate) fn speak_group(
         &images,
         &tools,
         cfg.conversation.voice_max_rounds,
-        |name, args| execute_tool(name, args, group_id, primary, &involved, &transcript_tail),
+        |name, args| {
+            if name == "say" {
+                return capture_say(args, &quote_allowed, &captured_say);
+            }
+            execute_tool(name, args, group_id, primary, &involved, &transcript_tail)
+        },
     );
+
+    // 通过 say 工具说出的内容也走同一条出口守门与二次判定；纯文本回复没有引用。
+    let (result, ai_quote) = match captured_say.into_inner() {
+        Some((text, quote)) => (Utterance::Say(text), quote),
+        None => (result, None),
+    };
 
     // 沉默的原因必须分类留痕：只有"她选择不说"是正常结果，
     // 其余三类是故障（上游挂了 / 输出无效 / 轮次用尽）。
@@ -342,7 +371,9 @@ pub(crate) fn speak_group(
                 &images,
                 &reply,
             ) {
-                review::Outcome::Reply(reply) => VoiceAction::Reply(reply),
+                review::Outcome::Reply(reply) => {
+                    VoiceAction::Reply { text: reply, quote: ai_quote }
+                }
                 review::Outcome::Silent => {
                     debug!(group_id, "voice: 群聊回复被二次判定拦下");
                     VoiceAction::Silent
@@ -365,11 +396,12 @@ pub(crate) fn speak_group(
 
 /// 私聊开口：一对一，她全神贯注
 ///
-/// `message` 是刚刚发生的感知内容（含图片占位），`images` 是当前轮图片源；
-/// `extra_system` 允许调用方追加特殊场景指令（如对话结束检测提示）。
+/// `message` 是刚刚发生的感知内容（含图片占位），`message_ids` 是本轮对方消息号；
+/// `images` 是当前轮图片源；`extra_system` 允许调用方追加特殊场景指令（如对话结束检测提示）。
 pub(crate) fn speak_private(
     user_id: u64,
     message: &str,
+    message_ids: &[i64],
     images: &[String],
     history: &[(String, String)],
     extra_system: Option<&str>,
@@ -404,7 +436,16 @@ pub(crate) fn speak_private(
 
     // 她惦记这个人的心事进入感官（读取侧滤壳：这些 reason 落盘且反复回灌 prompt）
     let loops = mind::wake::sanitize_reasons(mind::wake::pending_reasons_for(user_id));
+    let quote_allowed: Vec<i64> = message_ids
+        .iter()
+        .copied()
+        .filter(|id| *id != 0)
+        .collect();
     let mut user_content = stream_user_content(message);
+    if let Some(block) = quote_ids_block(&quote_allowed) {
+        user_content.push_str("\n\n");
+        user_content.push_str(&block);
+    }
     append_knowledge_context(&mut user_content, message, user_id, 0);
     let mut turn_images: Vec<String> = images.to_vec();
     let context_blocks = image_context_blocks(
@@ -457,6 +498,7 @@ pub(crate) fn speak_private(
 
     let tools = voice_tools();
     let images = crate::vision::prepare_chat_images(&turn_images);
+    let captured_say: RefCell<Option<(String, Option<i64>)>> = RefCell::new(None);
 
     let result = run_tool_loop(
         &system,
@@ -465,8 +507,18 @@ pub(crate) fn speak_private(
         &images,
         &tools,
         cfg.conversation.voice_max_rounds,
-        |name, args| execute_tool(name, args, 0, user_id, &[user_id], &transcript_tail),
+        |name, args| {
+            if name == "say" {
+                return capture_say(args, &quote_allowed, &captured_say);
+            }
+            execute_tool(name, args, 0, user_id, &[user_id], &transcript_tail)
+        },
     );
+
+    let (result, ai_quote) = match captured_say.into_inner() {
+        Some((text, quote)) => (Utterance::Say(text), quote),
+        None => (result, None),
+    };
 
     match result {
         Utterance::Say(text) => match guard_voice_reply(&text, &cfg.bot_name, ALL_TOOL_NAMES) {
@@ -477,7 +529,9 @@ pub(crate) fn speak_private(
                 &images,
                 &reply,
             ) {
-                review::Outcome::Reply(reply) => VoiceAction::Reply(reply),
+                review::Outcome::Reply(reply) => {
+                    VoiceAction::Reply { text: reply, quote: ai_quote }
+                }
                 review::Outcome::Silent => {
                     debug!(user_id, "voice: 私聊回复被二次判定拦下");
                     VoiceAction::Silent
@@ -578,20 +632,13 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
                 execute_plan_tool(name, args)
                     .unwrap_or_else(|| ToolOutcome::Continue("计划操作失败。".into()))
             }
-            "say" => {
-                let text = args
-                    .get("text")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                if !text.is_empty() {
-                    let reply_to = args.get("reply_to").and_then(|v| v.as_u64());
+            "say" => match parse_say_action(args) {
+                Ok((text, reply_to)) => {
                     *captured_action.borrow_mut() = Some(WakeAction::Speak { text, reply_to });
                     return ToolOutcome::Abort;
                 }
-                ToolOutcome::Continue("say 需要非空 text。".into())
-            }
+                Err(reason) => ToolOutcome::Continue(reason),
+            },
             "do_activity" => execute_do_activity(args),
             "finish" => {
                 *captured_action.borrow_mut() = Some(WakeAction::Silent);

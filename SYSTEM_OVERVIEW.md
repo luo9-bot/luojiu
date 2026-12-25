@@ -130,11 +130,11 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 | `conversation/image_context.rs` | **最近图片台账**：内存按会话记图片源；有人指代「这张图 / 我发的那张图」时补绑定行并重新附上原图 |
 | `conversation/attention.rs` | 注意力机制 |
 | `conversation/budget.rs` | 历史上下文的估算 token 预算，从最旧处裁掉 |
-| `conversation/quote.rs` | 群聊引用回复判定：回的那句话后面隔了几条才引用 |
+| `conversation/quote.rs` | 群聊自动引用兜底：AI 没指定引用时按隔条数判断；AI 可通过 `say` 的 `reply_to` 主动引用本轮任意消息号 |
 | `voice/asides.rs` | 关闭动作描述时删掉括号动作旁白 |
 | `vision/downscale.rs` | 内联图片按 `vision.detail` 缩放，GIF 取首帧 |
 | `conversation/drift.rs` | **注意力漂移**：发散—回钩—短反应三层档位 |
-| `voice/mod.rs` | **语音合一**：单次 LLM 调用同时完成感知、决策（说话/沉默/表情包）和表达；把当前轮与指代命中的图片源交给工具循环，并把校验后的滚动对话摘要随本轮内容发送 |
+| `voice/mod.rs` | **语音合一**：单次 LLM 调用同时完成感知、决策（说话/沉默/表情包）和表达；把当前轮与指代命中的图片源交给工具循环，并把校验后的滚动对话摘要随本轮内容发送；消息带消息号，AI 用 `say` 工具选引用目标后按第一条气泡构造引用段 |
 | `ai/tool_loop.rs` | 多轮工具循环：当前轮图片以多模态内容分段附在 user 消息；纯文本响应即发言，空响应即沉默；`finish_reason=length` 或参数非完整 JSON 对象的工具调用拒绝执行并回传纠正提示 |
 
 #### 突发聚合（`state::BatchBuffer` + `conversation/batch.rs`）
@@ -237,7 +237,7 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 | 人物档案 | `person_info/` | 用户关系、记忆点、群昵称；只在明确自述称呼（我叫…/我的名字…/叫我…）时做一次模型核对，称呼须在原话有证据、干净且限长 16 字后才写入 `person_name` |
 | 视觉处理 | `vision/` | 图片 CQ 码解析、URL 提取、对话主模型图片源准备与兼容视觉 API 输入 |
 | Emoji 处理 | `emoji/` | Unicode emoji 过滤、纯 emoji 检测 |
-| 消息发送 | `sender/` | 分段处理（拆成多条气泡时收起句尾续接标点，超量合并时保留内部逗号）、打字延迟、安全检查；回复去重与最近表情包台账是进程级共享，私聊独立线程同样生效 |
+| 消息发送 | `sender/` | 分段处理（拆成多条气泡时收起句尾续接标点，超量合并时保留内部逗号）、打字延迟、安全检查；回复去重与最近表情包台账是进程级共享，私聊独立线程同样生效；引用回复统一在第一条气泡前拼 `[CQ:reply,id=<消息号>]`（群聊/私聊通用，支持负数消息号） |
 | Prompt 管理 | `prompt/` | 外部化 AI prompt，占位符替换，热重载 |
 | AI 调用 | `ai/` | Provider、Tools、Types |
 | 配置系统 | `config/` | 配置加载/保存、结构体定义、热重载 |

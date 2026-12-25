@@ -85,13 +85,13 @@ pub(super) fn say_tool() -> Tool {
     );
     props.insert(
         "reply_to".into(),
-        serde_json::json!({"type": "integer", "description": "（可选）要引用的那条消息的 id"}),
+        serde_json::json!({"type": "integer", "description": "（可选）要引用回复的消息号；可以是负数；只能填消息后面括号里标出的消息号"}),
     );
     Tool {
         tool_type: "function".to_string(),
         function: crate::ai::FunctionDef {
             name: "say".to_string(),
-            description: "说出你要说的话（输出即为发言）。".to_string(),
+            description: "说你要说的话。平时直接输出文字即可；如果要引用回复某条消息，调用这个工具，把 text 填成要说的话，把 reply_to 填成那条消息的消息号（每条可引用的消息后面都标着消息号）。".to_string(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": props,
@@ -99,6 +99,71 @@ pub(super) fn say_tool() -> Tool {
             }),
         },
     }
+}
+
+/// 解析 `say` 工具参数：返回（要说的话, 要引用的消息号）
+///
+/// `reply_to` 接受整数或数字字符串；负数消息号合法，0 表示没有引用。
+pub(super) fn parse_say_action(
+    args: &serde_json::Value,
+) -> Result<(String, Option<i64>), String> {
+    let text = args
+        .get("text")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if text.is_empty() {
+        return Err("say 需要非空 text。".into());
+    }
+    let reply_to = match args.get("reply_to") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => {
+            let parsed = value
+                .as_i64()
+                .or_else(|| value.as_str().and_then(|raw| raw.trim().parse::<i64>().ok()));
+            match parsed {
+                Some(0) | None => {
+                    return Err("reply_to 需要被引用消息的整数消息号。".into());
+                }
+                Some(id) => Some(id),
+            }
+        }
+    };
+    Ok((text, reply_to))
+}
+
+/// 捕获 `say` 工具：只接受这一轮真正展示过的消息号，避免模型编造引用目标
+pub(super) fn capture_say(
+    args: &serde_json::Value,
+    allowed_ids: &[i64],
+    slot: &RefCell<Option<(String, Option<i64>)>>,
+) -> ToolOutcome {
+    let (text, reply_to) = match parse_say_action(args) {
+        Ok(action) => action,
+        Err(reason) => return ToolOutcome::Continue(reason),
+    };
+    if let Some(id) = reply_to
+        && !allowed_ids.contains(&id)
+    {
+        let available = if allowed_ids.is_empty() {
+            "这轮没有可引用的消息号".to_string()
+        } else {
+            format!(
+                "这轮可引用的消息号：{}",
+                allowed_ids
+                    .iter()
+                    .map(i64::to_string)
+                    .collect::<Vec<_>>()
+                    .join("、")
+            )
+        };
+        return ToolOutcome::Continue(format!(
+            "没有这条消息号（{id}）。{available}。不引用就直接输出文字，或把 reply_to 改成上面列出的消息号。"
+        ));
+    }
+    *slot.borrow_mut() = Some((text, reply_to));
+    ToolOutcome::Abort
 }
 
 pub(super) fn plan_next_tool() -> Tool {
@@ -261,6 +326,7 @@ pub(crate) fn plan_tools() -> Vec<Tool> {
 /// 表达工具集（联网搜索按配置启用）
 pub(super) fn voice_tools() -> Vec<Tool> {
     let mut tools = vec![
+        say_tool(),
         query_memory_tool(),
         send_sticker_tool(),
         finish_tool(),
@@ -649,5 +715,50 @@ mod tests {
             "id": "d1",
             "done": "false"
         })));
+    }
+
+    #[test]
+    fn say_action_accepts_signed_and_string_message_ids() {
+        let signed = serde_json::json!({"text": " 好呀 ", "reply_to": -2147001});
+        let (text, reply_to) = parse_say_action(&signed).expect("负数消息号可引用");
+        assert_eq!(text, "好呀");
+        assert_eq!(reply_to, Some(-2147001));
+        let string = serde_json::json!({"text": "嗯", "reply_to": "1161388819"});
+        assert_eq!(
+            parse_say_action(&string).expect("字符串消息号"),
+            ("嗯".to_string(), Some(1161388819))
+        );
+        assert!(parse_say_action(&serde_json::json!({"text": ""})).is_err());
+        assert!(parse_say_action(&serde_json::json!({"text": "嗯", "reply_to": 0})).is_err());
+    }
+
+    #[test]
+    fn capture_say_accepts_only_visible_message_ids() {
+        let slot = RefCell::new(None);
+        let args = serde_json::json!({"text": "好呀", "reply_to": 42});
+        assert!(matches!(capture_say(&args, &[42, 43], &slot), ToolOutcome::Abort));
+        assert_eq!(
+            slot.borrow().clone(),
+            Some(("好呀".to_string(), Some(42)))
+        );
+
+        let bad = serde_json::json!({"text": "好呀", "reply_to": 99});
+        let slot2 = RefCell::new(None);
+        assert!(matches!(
+            capture_say(&bad, &[42], &slot2),
+            ToolOutcome::Continue(_)
+        ));
+        assert!(slot2.borrow().is_none(), "编造的消息号不能进入引用");
+
+        let negative = serde_json::json!({"text": "嗯", "reply_to": -7});
+        let slot3 = RefCell::new(None);
+        assert!(matches!(
+            capture_say(&negative, &[-7], &slot3),
+            ToolOutcome::Abort
+        ));
+        assert_eq!(
+            slot3.borrow().clone(),
+            Some(("嗯".to_string(), Some(-7)))
+        );
     }
 }

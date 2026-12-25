@@ -157,7 +157,7 @@ const sections = [
       { key: 'learner.exclude_users', label: '不参与表达学习的 QQ 号', type: 'array' },
       { key: 'conversation.max_history', label: '最大历史轮数', type: 'number' },
       { key: 'conversation.history_token_budget', label: '历史 Token 预算(估算)', type: 'number' },
-      { key: 'conversation.quote_after_messages', label: '隔几条后引用回复(0 不引用)', type: 'number' },
+      { key: 'conversation.quote_after_messages', label: '自动引用兜底阈值(0=不兜底)', type: 'number' },
       { key: 'conversation.batch_timeout_ms', label: '聚合静默窗口(ms)', type: 'number' },
       { key: 'conversation.batch_max_wait_ms', label: '聚合硬上限(ms)', type: 'number' },
       { key: 'conversation.max_typing_delay_ms', label: '最大打字延迟(ms)', type: 'number' },

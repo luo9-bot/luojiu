@@ -158,17 +158,13 @@ fn run_periodic_maintenance() {
                         }
                     }
                     if let voice::WakeAction::Speak { text, reply_to } = &turn.action {
-                        let payload = match reply_to {
-                            Some(mid) => format!("[CQ:reply,id={mid}]{text}"),
-                            None => text.clone(),
-                        };
                         match (plan.target_group, plan.target_user) {
                             (Some(gid), _) => {
-                                sender::safe_send_quiet(gid, 0, &payload);
+                                sender::safe_send_quiet_quoting(gid, 0, text, *reply_to);
                                 mind::push_acted(text.clone());
                             }
                             (_, Some(uid)) => {
-                                sender::safe_send_quiet(0, uid, &payload);
+                                sender::safe_send_quiet_quoting(0, uid, text, *reply_to);
                                 mind::push_acted(text.clone());
                             }
                             _ => debug!("wake: 回神想说但无目标，只留在心里"),
