@@ -474,5 +474,8 @@ world:
   poll_interval_secs: 60
   # 看直播时每隔多少秒把「看一眼」现场写进意识流（0 关闭；小于 60 按 60）
   watch_glance_secs: 600
+  # 开播时允许她主动发言 / 自动分享卡片的目标群（0 表示只写感官、不外发）
   announce_group: 0
+  # 开播时自动把直播间分享卡片发到 announce_group（需 announce_group > 0）
+  share_live_card: false
   live_rooms: []

@@ -227,7 +227,7 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 | Token 追踪 | `tracking.rs` | API 调用记录、Token 用量统计 |
 | 回复效果追踪 | `reply_effect/` | ASI 评分、LLM Judge、观察窗口 |
 | 活动生命周期 | `activity/` | 行为开合的活动状态、真实素材、注意力占用与到期收尾；看直播时按 `world.watch_glance_secs` 把此刻现场记成「看一眼」感官 |
-| 真实世界输入 | `world/` | B 站直播状态与弹幕巡视、房间历史；外部文本过防注入检查后才进入提示词；巡视落地时触发看直播的「看一眼」 |
+| 真实世界输入 | `world/` | B 站直播状态与弹幕巡视、房间历史（含本场封面）；外部文本过防注入检查后才进入提示词；巡视落地时触发看直播的「看一眼」；`share_live_card` 打开时在开播按真实标题/封面/UP 主生成 QQ 分享卡片发到 `announce_group` |
 | 个人任务 | `personal_tasks/` | 从对话提取承诺、到期复核；相关承诺随对话回灌提示词，WebUI「心灵 → 承诺」可查看 |
 | 提醒 | `reminder/` | 用户委托的到点提醒：`提醒我:` 命令 + 模型工具 `set_reminder`（把人话理解成绝对时刻，换算成七段 cron 落库）；状态库持久化，独立 30s 节拍投递并补发停运期间错过的提醒；频率防护（提前量/间隔/名额/日上限/字数/滤壳）在落库前拦截；管理面为管理员命令 `提醒列表`、`删除提醒` 与 WebUI「管理 → 提醒」（服务端分页） |
 | NapCat 通知 | `notice.rs` | 订阅 `luo9_notice`，主循环只做非阻塞转交，解析/落盘/回戳都在独立线程。事件模型：戳一戳（写感官并按 `notice.poke_back_cooldown_secs` 回戳）、撤回、进退群、禁言/解禁、她自己被移出群；`notice.ambient_events` 可关掉"群里的动静"，关于她自己的事不受影响 |
@@ -261,6 +261,6 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 
 ## 文件统计
 
-- Rust 源文件：206（`src/**/*.rs` 的口径，含 `src/config/structs/` 与 `src/db/` 的 `state_json.rs`、`emotion.rs`、`quota.rs`、`shadow.rs`、`audit.rs`、`snapshot.rs`，以及 `src/util/jsonl.rs`、`src/util/ingest.rs`、`src/recall.rs`、`src/mute.rs`、`src/anti_injection/scan.rs`、`src/notice/tests.rs`、`src/request/tests.rs`、`src/schedule/store/tests.rs`、`src/conversation/perception/tests.rs`、`src/vision/tests.rs`、`src/prompt/manager/tests.rs`、`src/prompt/manager/merge_tests.rs`、`src/voice/tests.rs`、`src/speech/tests.rs`、`src/conversation/handler/tests.rs` 与 `src/anti_injection/patterns/tables/` 的三个表文件）
+- Rust 源文件：207（`src/**/*.rs` 的口径，含 `src/config/structs/` 与 `src/db/` 的 `state_json.rs`、`emotion.rs`、`quota.rs`、`shadow.rs`、`audit.rs`、`snapshot.rs`，以及 `src/util/jsonl.rs`、`src/util/ingest.rs`、`src/recall.rs`、`src/mute.rs`、`src/anti_injection/scan.rs`、`src/notice/tests.rs`、`src/request/tests.rs`、`src/schedule/store/tests.rs`、`src/conversation/perception/tests.rs`、`src/vision/tests.rs`、`src/world/share.rs`、`src/prompt/manager/tests.rs`、`src/prompt/manager/merge_tests.rs`、`src/voice/tests.rs`、`src/speech/tests.rs`、`src/conversation/handler/tests.rs` 与 `src/anti_injection/patterns/tables/` 的三个表文件）
 - 配置结构体字段：200+
 - 数据持久化文件：JSON 格式，存储在 `data_dir()`

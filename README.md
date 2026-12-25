@@ -239,12 +239,18 @@ NapCat 的 `luo9_request` 主题接进同一条感官：有人加她、有人邀
 若这段时间有新弹幕会再带上最近几条（`刚看到 ...`）。只有她正在看同一个房间时才会产生；
 看一眼不会额外唤醒模型，也不改收尾时的 `回看` 记录。
 
+打开 `world.share_live_card` 并填写 `world.announce_group` 后，巡视里真的从下播变成开播时，
+会按这一刻房间的真实标题、封面、UP 主和房间号生成一张 QQ 分享卡片发到通知群；每次开播重新取，
+不沿用上一场的旧标题/旧封面。进程起来时已经开播的房间不会补发；卡片发送失败只记日志，不影响巡视。
+关掉开关或 `announce_group` 为 0 时不生成卡片。
+
 ```yaml
 world:
   enabled: true
   poll_interval_secs: 60
   watch_glance_secs: 600
   announce_group: 0
+  share_live_card: false
   live_rooms:
     - room_id: 123456
       name: "主播称呼"

@@ -350,9 +350,12 @@ pub(crate) struct WorldConfig {
     /// 看直播时每隔多久记一次「看一眼」（秒，0 表示不记；小于 60 按 60）
     #[serde(default = "default_world_watch_glance_secs")]
     pub watch_glance_secs: u64,
-    /// 开播时允许她主动发言的群（0 表示只写入感官）
+    /// 开播时允许她主动发言 / 自动分享卡片的群（0 表示只写入感官，不外发）
     #[serde(default)]
     pub announce_group: u64,
+    /// 开播时是否自动生成直播间分享卡片发到 announce_group（默认关闭）
+    #[serde(default)]
+    pub share_live_card: bool,
 }
 
 /// 一个她关注的直播间
@@ -373,6 +376,7 @@ impl Default for WorldConfig {
             poll_interval_secs: default_world_poll_interval(),
             watch_glance_secs: default_world_watch_glance_secs(),
             announce_group: 0,
+            share_live_card: false,
         }
     }
 }

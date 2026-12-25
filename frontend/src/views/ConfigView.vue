@@ -229,6 +229,7 @@ const sections = [
       { key: 'world.poll_interval_secs', label: '巡视间隔(秒)', type: 'number' },
       { key: 'world.watch_glance_secs', label: '看直播一眼间隔(秒,0=不记)', type: 'number' },
       { key: 'world.announce_group', label: '开播通知群号(0=不外发)', type: 'number' },
+      { key: 'world.share_live_card', label: '开播自动分享直播卡片', type: 'bool' },
       { key: 'world.live_rooms', label: '关注的直播间(JSON)', type: 'json' },
     ]
   },

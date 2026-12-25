@@ -9,6 +9,8 @@
 //!   她说到这件事时引用的细节是真的，不是编的
 //! - 看直播期间按 `world.watch_glance_secs` 的节奏写「看一眼」感官入流
 //!   （[`crate::activity::glance_live`]）：此刻现场 + 上次之后新看到的弹幕
+//! - 开播时若打开 `world.share_live_card`，按这场的真实标题/封面/主播/房间号
+//!   生成 QQ 分享卡片发到 `announce_group`（见 [`share`]）
 //! - 她没在看的时候，弹幕不入流——不在场就听不到，这是诚实
 //!
 //! 铁律（沿用感官层纪律）：
@@ -29,6 +31,9 @@ use crate::util::{self, MutexExt};
 /// 世界模型：把一次次巡视沉淀成房间的「记得」与「预期」——熟脸、作息、
 /// 与平常的偏差、现场质感。它把世界层从「此刻的快照」拓展成「她住在这里」。
 pub(crate) mod model;
+
+/// 开播分享卡片：按这场的真实信息生成并发送 QQ 分享卡片
+mod share;
 
 /// 一条弹幕（转述前的原始事实）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +60,9 @@ pub(crate) struct RoomState {
     /// 分区（父分区·子分区）
     pub area: String,
     pub online: u64,
+    /// 本场封面（房间接口的 user_cover / keyframe，分享卡片预览图用）
+    #[serde(default)]
+    pub cover: String,
 }
 
 impl RoomState {
@@ -204,11 +212,20 @@ fn parse_room_info(body: &str) -> Result<RoomState, String> {
         (false, false) => format!("{parent}·{sub}"),
     };
     let online = data.get("online").and_then(|v| v.as_u64()).unwrap_or(0);
+    let cover = data
+        .get("user_cover")
+        .and_then(|v| v.as_str())
+        .or_else(|| data.get("keyframe").and_then(|v| v.as_str()))
+        .unwrap_or("");
+    let cover = sanitize_prompt_input(cover, 300)
+        .filter(|url| crate::util::is_http_url(url))
+        .unwrap_or_default();
     Ok(RoomState {
         live_status,
         title,
         area,
         online,
+        cover,
     })
 }
 
@@ -494,6 +511,11 @@ fn dispatch_room(
                 plan.target_group = Some(announce);
             }
             crate::mind::add_wake_plan(plan);
+
+            // 真正的下播→开播才自动分享卡片；进程刚起来时已经开播的房间不重复发卡
+            if prev.is_some() {
+                share::share_live(room_id, name, state);
+            }
         }
         Transition::EndedLive => {
             let line = format!(
@@ -549,6 +571,7 @@ mod tests {
             title: "深夜电台".into(),
             area: "虚拟主播·聊天".into(),
             online: 12000,
+            cover: "https://i0.hdslb.com/bfs/live/cover.jpg".into(),
         }
     }
 
@@ -571,12 +594,14 @@ mod tests {
     #[test]
     fn parses_room_info() {
         let body = r#"{"code":0,"data":{"room_id":1,"live_status":1,"title":" 深夜电台 ",
-            "parent_area_name":"虚拟主播","area_name":"聊天","online":12345}}"#;
+            "parent_area_name":"虚拟主播","area_name":"聊天","online":12345,
+            "user_cover":"https://i0.hdslb.com/bfs/live/cover.jpg"}}"#;
         let state = parse_room_info(body).expect("应当能解析");
         assert!(state.is_live());
         assert_eq!(state.title, "深夜电台");
         assert_eq!(state.area, "虚拟主播·聊天");
         assert_eq!(state.online, 12345);
+        assert_eq!(state.cover, "https://i0.hdslb.com/bfs/live/cover.jpg");
         assert!(state.brief().contains("《深夜电台》"));
     }
 
@@ -655,5 +680,20 @@ mod tests {
             .take_while(|c| *c != '”')
             .collect();
         assert_eq!(quoted.chars().count(), DANMAKU_TEXT_CAP);
+    }
+
+    #[test]
+    fn room_cover_falls_back_to_keyframe_and_ignores_non_http() {
+        let body = r#"{"code":0,"data":{"live_status":1,"title":"深夜电台","online":1,
+            "keyframe":"https://i0.hdslb.com/bfs/live-key-frame/keyframe.jpg"}}"#;
+        let state = parse_room_info(body).expect("应当能解析");
+        assert_eq!(
+            state.cover,
+            "https://i0.hdslb.com/bfs/live-key-frame/keyframe.jpg"
+        );
+        let body = r#"{"code":0,"data":{"live_status":0,"title":"","online":0,
+            "user_cover":"javascript:alert(1)"}}"#;
+        let state = parse_room_info(body).expect("应当能解析");
+        assert_eq!(state.cover, "");
     }
 }
