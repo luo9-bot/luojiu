@@ -21,10 +21,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use tracing::warn;
 
 use crate::config;
-use crate::util;
+use crate::util::{self, MutexExt};
 
 // ── 常量 ────────────────────────────────────────────────────────
 
@@ -431,29 +430,9 @@ fn model_path() -> std::path::PathBuf {
     config::data_dir().join("mind").join("world_model.json")
 }
 
-fn load_model() -> WorldModel {
-    let Ok(content) = std::fs::read_to_string(model_path()) else {
-        return WorldModel::default();
-    };
-    serde_json::from_str(&content).unwrap_or_else(|e| {
-        warn!(error = %e, "world/model: 世界模型解析失败，按空处理");
-        WorldModel::default()
-    })
-}
-
-fn save_model(model: &WorldModel) {
-    let Ok(json) = serde_json::to_string_pretty(model) else {
-        warn!("world/model: 世界模型序列化失败");
-        return;
-    };
-    if let Err(e) = util::atomic_write(model_path(), json) {
-        warn!(error = %e, "world/model: 世界模型落盘失败");
-    }
-}
-
 fn with_model<R>(f: impl FnOnce(&mut WorldModel) -> R) -> R {
-    let mut guard = MODEL.lock().unwrap_or_else(|e| e.into_inner());
-    let model = guard.get_or_insert_with(load_model);
+    let mut guard = MODEL.lock_recover();
+    let model = guard.get_or_insert_with(|| util::load_at(&model_path(), "world_model"));
     f(model)
 }
 
@@ -473,7 +452,7 @@ pub(crate) fn note_live_start(room_id: u64, title: &str, now: u64) -> Vec<String
             title: title.to_string(),
             ..Default::default()
         });
-        save_model(m);
+        util::save_at(&model_path(), "world_model", m);
         facts
     })
 }
@@ -527,7 +506,7 @@ pub(crate) fn note_live_tick(room_id: u64, online: u64, unames: &[String], now: 
             let drop = live.appeared.len() - APPEARED_CAP;
             live.appeared.drain(..drop);
         }
-        save_model(m);
+        util::save_at(&model_path(), "world_model", m);
     });
 }
 
@@ -539,7 +518,7 @@ pub(crate) fn note_live_end(room_id: u64, now: u64) -> Vec<String> {
             return Vec::new();
         };
         let facts = settle(room, live, Some(now));
-        save_model(m);
+        util::save_at(&model_path(), "world_model", m);
         facts
     })
 }

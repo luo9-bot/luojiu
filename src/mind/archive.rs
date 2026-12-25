@@ -16,7 +16,7 @@ use std::sync::{Mutex, OnceLock};
 use tracing::warn;
 
 use crate::config;
-use crate::util;
+use crate::util::{self, MutexExt};
 
 const SCHEMA_MESSAGES: &str = "
 CREATE TABLE IF NOT EXISTS messages (
@@ -80,7 +80,7 @@ fn with_conn<F, T>(group_id: u64, kind: &str, schema: &str, f: F) -> Option<T>
 where
     F: FnOnce(&mut Connection) -> Option<T>,
 {
-    let mut cache = conn_cache().lock().ok()?;
+    let mut cache = conn_cache().lock_recover();
     let key = format!("{group_id}:{kind}");
     if !cache.contains_key(&key) {
         let conn = open_conn(group_id, kind, schema)?;

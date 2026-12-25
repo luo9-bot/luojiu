@@ -128,6 +128,22 @@ pub(crate) fn handle_memory(
 
 // ── Handler: 工作记忆 ──────────────────────────────────────────
 
+fn working_memory_entries_json(
+    rows: Vec<crate::db::WorkingMemoryRow>,
+) -> Vec<serde_json::Value> {
+    rows.into_iter()
+        .map(|row| {
+            serde_json::json!({
+                "id": row.id,
+                "user_id": row.user_id,
+                "content": row.content,
+                "timestamp": row.created_at,
+                "bot_replied": row.bot_replied,
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn handle_working_memory(
     method: &Method,
     segs: &[&str],
@@ -143,18 +159,7 @@ pub(crate) fn handle_working_memory(
                     Err(_) => return err(400, "invalid group_id"),
                 };
                 let entries = match db.working_memory_of_group(group_id) {
-                    Ok(rows) => rows
-                        .into_iter()
-                        .map(|row| {
-                            serde_json::json!({
-                                "id": row.id,
-                                "user_id": row.user_id,
-                                "content": row.content,
-                                "timestamp": row.created_at,
-                                "bot_replied": row.bot_replied,
-                            })
-                        })
-                        .collect::<Vec<_>>(),
+                    Ok(rows) => working_memory_entries_json(rows),
                     Err(error) => return err(500, &format!("读取工作记忆失败: {error}")),
                 };
                 ok(serde_json::json!({"group_id": gid, "entries": entries}))
@@ -166,18 +171,7 @@ pub(crate) fn handle_working_memory(
                 };
                 let mut view = serde_json::Map::new();
                 for (group_id, rows) in groups {
-                    let entries: Vec<serde_json::Value> = rows
-                        .into_iter()
-                        .map(|row| {
-                            serde_json::json!({
-                                "id": row.id,
-                                "user_id": row.user_id,
-                                "content": row.content,
-                                "timestamp": row.created_at,
-                                "bot_replied": row.bot_replied,
-                            })
-                        })
-                        .collect();
+                    let entries = working_memory_entries_json(rows);
                     view.insert(
                         group_id.to_string(),
                         serde_json::json!({ "entries": entries }),

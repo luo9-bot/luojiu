@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tracing::{debug, info, warn};
 
 use crate::config;
-use crate::util;
+use crate::util::{self, MutexExt};
 
 /// 世界模型：把一次次巡视沉淀成房间的「记得」与「预期」——熟脸、作息、
 /// 与平常的偏差、现场质感。它把世界层从「此刻的快照」拓展成「她住在这里」。
@@ -127,26 +127,6 @@ fn cache_path() -> std::path::PathBuf {
     config::data_dir().join("mind").join("world_live.json")
 }
 
-fn load_cache() -> WorldCache {
-    let Ok(content) = std::fs::read_to_string(cache_path()) else {
-        return WorldCache::default();
-    };
-    serde_json::from_str(&content).unwrap_or_else(|e| {
-        warn!(error = %e, "world: 巡视缓存解析失败，按空处理");
-        WorldCache::default()
-    })
-}
-
-fn save_cache(cache: &WorldCache) {
-    let Ok(json) = serde_json::to_string_pretty(cache) else {
-        warn!("world: 巡视缓存序列化失败");
-        return;
-    };
-    if let Err(e) = util::atomic_write(cache_path(), json) {
-        warn!(error = %e, "world: 巡视缓存落盘失败");
-    }
-}
-
 /// 她关注的直播间的此刻概况（配置 + 上次巡到的状态）
 pub(crate) struct LiveBrief {
     pub room_id: u64,
@@ -166,7 +146,7 @@ pub(crate) fn live_brief() -> Vec<LiveBrief> {
     if !cfg.world.enabled {
         return Vec::new();
     }
-    let cache_guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let cache_guard = CACHE.lock_recover();
     let cache = cache_guard.as_ref();
     cfg.world
         .live_rooms
@@ -439,8 +419,8 @@ fn poll_once() {
     }
     let mut pending: Vec<Pending> = Vec::new();
     {
-        let mut cache_guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        let cache = cache_guard.get_or_insert_with(load_cache);
+        let mut cache_guard = CACHE.lock_recover();
+        let cache = cache_guard.get_or_insert_with(|| util::load_at(&cache_path(), "world"));
         for item in polled {
             let key = item.room_id.to_string();
             let fresh = if item.batch.is_empty() {
@@ -461,7 +441,7 @@ fn poll_once() {
                 fresh,
             });
         }
-        save_cache(cache);
+        util::save_at(&cache_path(), "world", cache);
     }
 
     // 阶段三（锁外）：落地——入流/唤醒/素材会进心灵与活动层，不在锁内调用

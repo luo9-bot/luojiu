@@ -224,7 +224,7 @@ fn prepare_image(source: &str, settings: &VisionSettings) -> Result<String, VlmE
         }
         return decode_image(encoded, settings.max_image_bytes);
     }
-    if source.starts_with("https://") || source.starts_with("http://") {
+    if crate::util::is_http_url(source) {
         // QQ 临时链接由插件下载并内联传给 DeepSeek，避免模型侧无法访问 QQ 链接。
         if settings.native_deepseek {
             let bytes = crate::util::get_bytes_limited(source, settings.max_image_bytes)
@@ -260,8 +260,7 @@ fn prepare_image(source: &str, settings: &VisionSettings) -> Result<String, VlmE
             .get(key)
             .and_then(Value::as_str)
             .filter(|s| *s != source)
-            && (resource.starts_with("http://")
-                || resource.starts_with("https://")
+            && (crate::util::is_http_url(resource)
                 || std::path::Path::new(resource).is_file())
         {
             return prepare_image(resource, settings);
@@ -338,12 +337,12 @@ pub(crate) fn call_vlm(
 pub(crate) fn load_image_bytes(source: &str) -> Result<Vec<u8>, VlmError> {
     let cfg = config::get();
     let settings = resolve_settings(&cfg.vision, &cfg.base_url, &cfg.api_key, &cfg.model);
-    if source.starts_with("http://") || source.starts_with("https://") {
+    if crate::util::is_http_url(source) {
         return crate::util::get_bytes_limited(source, settings.max_image_bytes)
             .map_err(VlmError::Http);
     }
     let url = prepare_image(source, &settings)?;
-    if url.starts_with("http://") || url.starts_with("https://") {
+    if crate::util::is_http_url(&url) {
         return crate::util::get_bytes_limited(&url, settings.max_image_bytes)
             .map_err(VlmError::Http);
     }

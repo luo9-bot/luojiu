@@ -2,6 +2,7 @@
 
 use super::{ExtensionKind, ExtensionManifest};
 use crate::config;
+use crate::util::MutexExt;
 use luo9_sdk::bus::Bus;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -230,11 +231,10 @@ pub(crate) fn status(id: &str) -> (&'static str, bool) {
     }
 }
 pub(crate) fn shutdown_all() {
-    if let Ok(mut extensions) = running().lock() {
-        for mut extension in extensions.drain(..) {
-            let _ = extension.child.kill();
-            let _ = extension.child.wait();
-        }
+    let mut extensions = running().lock_recover();
+    for mut extension in extensions.drain(..) {
+        let _ = extension.child.kill();
+        let _ = extension.child.wait();
     }
 }
 

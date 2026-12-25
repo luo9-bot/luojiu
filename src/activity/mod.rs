@@ -22,7 +22,7 @@ use std::sync::Mutex;
 use tracing::{debug, info};
 
 use crate::config;
-use crate::util;
+use crate::util::{self, MutexExt};
 
 // ── 活动类型 ────────────────────────────────────────────────────
 
@@ -231,30 +231,10 @@ fn store_path() -> std::path::PathBuf {
     config::data_dir().join("mind").join("activity.json")
 }
 
-fn load_store() -> ActivityStore {
-    let Ok(content) = std::fs::read_to_string(store_path()) else {
-        return ActivityStore::default();
-    };
-    serde_json::from_str(&content).unwrap_or_else(|e| {
-        tracing::warn!(error = %e, "activity: 状态解析失败，按空处理");
-        ActivityStore::default()
-    })
-}
-
 fn with_store<R>(f: impl FnOnce(&mut ActivityStore) -> R) -> R {
-    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let store = guard.get_or_insert_with(load_store);
+    let mut guard = STATE.lock_recover();
+    let store = guard.get_or_insert_with(|| util::load_at(&store_path(), "activity"));
     f(store)
-}
-
-fn save_store(store: &ActivityStore) {
-    let Ok(json) = serde_json::to_string_pretty(store) else {
-        tracing::warn!("activity: 状态序列化失败");
-        return;
-    };
-    if let Err(e) = util::atomic_write(store_path(), json) {
-        tracing::warn!(error = %e, "activity: 状态落盘失败");
-    }
 }
 
 // ── 开合 ────────────────────────────────────────────────────────
@@ -274,11 +254,7 @@ pub(crate) fn begin(kind: ActivityKind, title: &str) -> String {
     let title = crate::world::sanitize_prompt_input(title, 30).unwrap_or_default();
     let session = ActivitySession::new(kind, title, None, now);
     let line = session.describe_line();
-    let handover = with_store(|store| {
-        let previous = store.current.replace(session);
-        save_store(store);
-        previous
-    });
+    let handover = install_session(session);
     let mut out = String::new();
     if let Some(previous) = handover {
         // 手上的事没做完就被放下：照实收尾入流
@@ -289,6 +265,15 @@ pub(crate) fn begin(kind: ActivityKind, title: &str) -> String {
     out.push_str(&format!("开始：{line}。"));
     crate::mind::push_acted(format!("开始{line}"));
     out
+}
+
+/// 替换当前活动并立即落盘，返回被替下的一件事
+fn install_session(session: ActivitySession) -> Option<ActivitySession> {
+    with_store(|store| {
+        let previous = store.current.replace(session);
+        util::save_at(&store_path(), "activity", store);
+        previous
+    })
 }
 
 /// 开始看直播：绑定一个**此刻真的在播**的真实房间
@@ -315,11 +300,7 @@ pub(crate) fn begin_watch_live() -> Result<String, String> {
         now,
     );
     let line = session.describe_line();
-    let handover = with_store(|store| {
-        let previous = store.current.replace(session);
-        save_store(store);
-        previous
-    });
+    let handover = install_session(session);
     if let Some(previous) = handover {
         finish_session(&previous, now);
     }
@@ -339,7 +320,7 @@ pub(crate) fn stop() -> Option<String> {
     let now = util::now_secs();
     let finished = with_store(|store| {
         let session = store.current.take();
-        save_store(store);
+        util::save_at(&store_path(), "activity", store);
         session
     })?;
     Some(finish_session(&finished, now))
@@ -405,7 +386,7 @@ pub(crate) fn note_world_facts(room_id: u64, lines: &[String]) {
         for line in lines {
             session.push_fact(line.clone());
         }
-        save_store(store);
+        util::save_at(&store_path(), "activity", store);
     });
 }
 
@@ -479,7 +460,7 @@ pub(crate) fn check_activity_progress() {
             .is_some_and(|s| now >= s.expires_at)
             .then(|| store.current.take());
         if done.is_some() {
-            save_store(store);
+            util::save_at(&store_path(), "activity", store);
         }
         done.flatten()
     });

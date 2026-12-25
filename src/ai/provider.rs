@@ -181,21 +181,7 @@ pub(crate) fn chat(
         ChatMessage::text("user", user_message),
     ];
 
-    let req = ChatRequest {
-        model: cfg.model.clone(),
-        messages,
-        frequency_penalty: cfg.ai.frequency_penalty,
-        presence_penalty: cfg.ai.presence_penalty,
-        temperature: cfg.ai.temperature,
-        top_p: cfg.ai.top_p,
-        max_tokens: cfg.ai.max_tokens,
-        tools: None,
-        tool_choice: None,
-        thinking: Some(serde_json::json!({"type": "disabled"})),
-    };
-
-    let reply = completion_text(&req, "chat")?;
-    Ok(reply)
+    complete_messages(messages, "chat")
 }
 
 /// 分析任务走哪一档模型
@@ -216,6 +202,28 @@ impl ModelTier {
     }
 }
 
+/// 组装一次后台分析请求：温度、采样与 thinking 策略只在这里定义
+fn analysis_request(
+    model: &str,
+    messages: Vec<ChatMessage>,
+    tools: Option<Vec<Tool>>,
+    tool_choice: Option<serde_json::Value>,
+) -> ChatRequest {
+    let cfg = config::get();
+    ChatRequest {
+        model: model.to_string(),
+        messages,
+        frequency_penalty: 0.0,
+        presence_penalty: 0.0,
+        temperature: cfg.ai.analysis_temperature,
+        top_p: 0.3,
+        max_tokens: cfg.ai.analysis_max_tokens,
+        tools,
+        tool_choice,
+        thinking: Some(serde_json::json!({"type": "disabled"})),
+    }
+}
+
 /// 用完整消息序列做一次轻量分析调用（可包含图片），返回文本
 pub(crate) fn analyze_messages(
     tier: ModelTier,
@@ -223,18 +231,7 @@ pub(crate) fn analyze_messages(
     prompt_name: &str,
 ) -> Result<String, String> {
     let cfg = config::get();
-    let req = ChatRequest {
-        model: tier.model_name(&cfg).to_string(),
-        messages,
-        frequency_penalty: 0.0,
-        presence_penalty: 0.0,
-        temperature: cfg.ai.analysis_temperature,
-        top_p: 0.3,
-        max_tokens: cfg.ai.analysis_max_tokens,
-        tools: None,
-        tool_choice: None,
-        thinking: Some(serde_json::json!({"type": "disabled"})),
-    };
+    let req = analysis_request(tier.model_name(&cfg), messages, None, None);
     completion_text(&req, prompt_name)
 }
 
@@ -306,18 +303,12 @@ pub(crate) fn analyze_with_tools(
             ChatMessage::text("system", system_prompt),
             ChatMessage::text("user", user_content),
         ];
-        let req = ChatRequest {
-            model: model.to_string(),
+        let req = analysis_request(
+            model,
             messages,
-            frequency_penalty: 0.0,
-            presence_penalty: 0.0,
-            temperature: cfg.ai.analysis_temperature,
-            top_p: 0.3,
-            max_tokens: cfg.ai.analysis_max_tokens,
-            tools: Some(tools.to_vec()),
-            tool_choice: Some(serde_json::json!("auto")),
-            thinking: Some(serde_json::json!({"type": "disabled"})),
-        };
+            Some(tools.to_vec()),
+            Some(serde_json::json!("auto")),
+        );
 
         debug!(
             attempt,

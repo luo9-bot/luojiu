@@ -15,6 +15,8 @@ use std::time::Instant;
 
 use tracing::debug;
 
+use crate::util::MutexExt;
+
 /// 基准消息量：处理期间新到 5 条即视为"话题可能已经变了"
 const BASELINE_NEW_MESSAGES: f32 = 5.0;
 /// 基准处理时长：超过 10 秒后消息量带来的打断概率逐渐失效
@@ -61,22 +63,19 @@ fn pending_map() -> &'static Mutex<HashMap<u64, PendingState>> {
 
 /// 她开始处理这个群的一批消息：清空处理期新消息计数
 pub(crate) fn begin(group_id: u64) {
-    if let Ok(mut map) = pending_map().lock() {
-        map.insert(
-            group_id,
-            PendingState {
-                since: Instant::now(),
-                new_messages: 0,
-            },
-        );
-    }
+    pending_map().lock_recover().insert(
+        group_id,
+        PendingState {
+            since: Instant::now(),
+            new_messages: 0,
+        },
+    );
 }
 
 /// 她处理期间这个群又有一条消息到达（主线程调用）
 pub(crate) fn note_arrival(group_id: u64) {
-    if let Ok(mut map) = pending_map().lock()
-        && let Some(state) = map.get_mut(&group_id)
-    {
+    let mut map = pending_map().lock_recover();
+    if let Some(state) = map.get_mut(&group_id) {
         state.new_messages += 1;
     }
 }
@@ -84,29 +83,27 @@ pub(crate) fn note_arrival(group_id: u64) {
 /// 本轮处理期间这个群新到的消息条数
 pub(crate) fn arrivals(group_id: u64) -> u32 {
     pending_map()
-        .lock()
-        .ok()
-        .and_then(|map| map.get(&group_id).map(|state| state.new_messages))
+        .lock_recover()
+        .get(&group_id)
+        .map(|state| state.new_messages)
         .unwrap_or(0)
 }
 
 /// 她收尾（无论发没发）：清掉处理期状态
 pub(crate) fn end(group_id: u64) {
-    if let Ok(mut map) = pending_map().lock() {
-        map.remove(&group_id);
-    }
+    pending_map().lock_recover().remove(&group_id);
 }
 
 /// 发送前的最终决策：要不要把到嘴边的话咽回去
 ///
 /// 未开启打断或处理期没有记账时一律返回 false。
 pub(crate) fn should_swallow(group_id: u64) -> bool {
-    let Some((new_messages, elapsed_ms)) = (|| {
-        let map = pending_map().lock().ok()?;
-        let state = map.get(&group_id)?;
-        Some((state.new_messages, state.since.elapsed().as_millis()))
-    })() else {
-        return false;
+    let (new_messages, elapsed_ms) = {
+        let map = pending_map().lock_recover();
+        let Some(state) = map.get(&group_id) else {
+            return false;
+        };
+        (state.new_messages, state.since.elapsed().as_millis())
     };
     let swallow = should_interrupt(new_messages, elapsed_ms, fastrand::f32());
     if swallow {

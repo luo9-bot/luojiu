@@ -26,20 +26,16 @@ fn silence_cooling(group_id: u64) -> bool {
     let cooldown = config::get().conversation.silence_cooldown_secs;
     LAST_SILENCE
         .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .ok()
-        .and_then(|m| m.get(&group_id).copied())
-        .map(|t| t.elapsed().as_secs() < cooldown)
-        .unwrap_or(false)
+        .lock_recover()
+        .get(&group_id)
+        .is_some_and(|t| t.elapsed().as_secs() < cooldown)
 }
 
 fn mark_silence(group_id: u64) {
-    if let Ok(mut m) = LAST_SILENCE
+    LAST_SILENCE
         .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-    {
-        m.insert(group_id, Instant::now());
-    }
+        .lock_recover()
+        .insert(group_id, Instant::now());
 }
 
 
@@ -784,16 +780,4 @@ fn capture_last_plan(group_id: u64, target_user: u64, about_user: u64) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::renumber_group_images;
-
-    #[test]
-    fn renumbers_plain_placeholders_globally_and_keeps_sticker_desc() {
-        let mut next = 0;
-        let first = renumber_group_images("[图片1] [图片2] 看这个", &mut next);
-        assert_eq!(first, "[图片1] [图片2] 看这个");
-        let second = renumber_group_images("[图片1]\n[表情包: [照片] 描述]", &mut next);
-        assert_eq!(second, "[图片3]\n[表情包: [照片] 描述]");
-        assert_eq!(next, 3);
-    }
-}
+mod tests;

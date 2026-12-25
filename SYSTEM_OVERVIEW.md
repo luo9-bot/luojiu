@@ -261,6 +261,6 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 
 ## 文件统计
 
-- Rust 源文件：186（`src/**/*.rs` 的口径，含 `src/config/structs/` 与 `src/db/` 的 `state_json.rs`、`emotion.rs`、`quota.rs`、`shadow.rs`、`audit.rs`、`snapshot.rs`，以及 `src/util/jsonl.rs`、`src/util/ingest.rs`、`src/recall.rs`、`src/mute.rs`、`src/anti_injection/scan.rs`、`src/notice/tests.rs`、`src/request/tests.rs`、`src/schedule/store/tests.rs`、`src/conversation/perception/tests.rs`、`src/vision/tests.rs` 与 `src/anti_injection/patterns/tables/` 的三个表文件）
+- Rust 源文件：206（`src/**/*.rs` 的口径，含 `src/config/structs/` 与 `src/db/` 的 `state_json.rs`、`emotion.rs`、`quota.rs`、`shadow.rs`、`audit.rs`、`snapshot.rs`，以及 `src/util/jsonl.rs`、`src/util/ingest.rs`、`src/recall.rs`、`src/mute.rs`、`src/anti_injection/scan.rs`、`src/notice/tests.rs`、`src/request/tests.rs`、`src/schedule/store/tests.rs`、`src/conversation/perception/tests.rs`、`src/vision/tests.rs`、`src/prompt/manager/tests.rs`、`src/prompt/manager/merge_tests.rs`、`src/voice/tests.rs`、`src/speech/tests.rs`、`src/conversation/handler/tests.rs` 与 `src/anti_injection/patterns/tables/` 的三个表文件）
 - 配置结构体字段：200+
 - 数据持久化文件：JSON 格式，存储在 `data_dir()`

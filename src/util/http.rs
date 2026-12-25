@@ -145,6 +145,11 @@ pub(crate) fn post_json(
         .map_err(|error| HttpError::Body(Box::new(error)))
 }
 
+/// 判断链接是否为 HTTP(S) URL
+pub(crate) fn is_http_url(value: &str) -> bool {
+    value.starts_with("http://") || value.starts_with("https://")
+}
+
 /// 下载一个 URL 的字节内容（图片等非 AI 端点）
 ///
 /// 超时由本模块决定而不是调用方：这是一类固定的操作，调用方没有理由给出

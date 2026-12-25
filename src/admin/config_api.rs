@@ -1,7 +1,7 @@
 use super::http::{Method, Response};
-use tracing::warn;
 
 use crate::config;
+use crate::util::MutexExt;
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
@@ -38,27 +38,23 @@ fn sync_pending_restart(active: &serde_json::Value) -> Vec<serde_json::Value> {
         .collect();
 
     let pending = PENDING_RESTART.get_or_init(|| Mutex::new(BTreeMap::new()));
-    if let Ok(mut pending) = pending.lock() {
-        pending.clear();
-        for item in &required {
-            if let (Some(field), Some(reason)) = (
-                item.get("field").and_then(|v| v.as_str()),
-                item.get("reason").and_then(|v| v.as_str()),
-            ) {
-                pending.insert(field.to_string(), reason.to_string());
-            }
+    let mut pending = pending.lock_recover();
+    pending.clear();
+    for item in &required {
+        if let (Some(field), Some(reason)) = (
+            item.get("field").and_then(|v| v.as_str()),
+            item.get("reason").and_then(|v| v.as_str()),
+        ) {
+            pending.insert(field.to_string(), reason.to_string());
         }
-    } else {
-        warn!("config: could not update restart-required state");
     }
+    drop(pending);
     required
 }
 
 fn pending_restart_json() -> Vec<serde_json::Value> {
     let pending = PENDING_RESTART.get_or_init(|| Mutex::new(BTreeMap::new()));
-    let Ok(pending) = pending.lock() else {
-        return Vec::new();
-    };
+    let pending = pending.lock_recover();
     pending
         .iter()
         .map(|(field, reason)| serde_json::json!({"field": field, "reason": reason}))
