@@ -126,6 +126,7 @@ fn build() -> Dispatch {
         .with(env_filter)
         .with(file_layer)
         .with(stdout_layer)
+        .with(crate::log_forward::ForwardLayer)
         .into()
 }
 

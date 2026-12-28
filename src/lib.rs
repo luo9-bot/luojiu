@@ -36,6 +36,7 @@ pub(crate) mod emotion;
 pub(crate) mod extension;
 pub(crate) mod learner;
 pub(crate) mod log_files;
+pub(crate) mod log_forward;
 pub(crate) mod logging;
 pub(crate) mod memory;
 pub(crate) mod mind;
