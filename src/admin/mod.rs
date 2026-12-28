@@ -2,6 +2,7 @@ mod backup;
 mod commitments_api;
 mod http;
 mod config_api;
+mod data_wipe_api;
 mod emotion_api;
 mod handlers;
 mod humanity_api;
@@ -180,6 +181,7 @@ fn route(request: &mut Request) -> Response<std::io::Cursor<Vec<u8>>> {
         Some(&"mind") => mind_api::handle_mind(&method, &api_segs[1..], &body),
         Some(&"working-memory") => memory_api::handle_working_memory(&method, &api_segs[1..], &body),
         Some(&"backups") => handlers::handle_backups(&method, &api_segs[1..], &body),
+        Some(&"data-wipe") => data_wipe_api::handle_data_wipe(&method, &body),
         Some(&"emotion") => emotion_api::handle_emotion(&method, &api_segs[1..]),
         Some(&"blocklist") => handlers::handle_blocklist(&method, &api_segs[1..], &body),
         Some(&"archive") => {

@@ -30,6 +30,7 @@ pub(crate) mod conversation_end;
 pub(crate) mod crisis;
 #[cfg(feature = "plugin")]
 pub(crate) mod cron;
+pub(crate) mod data_wipe;
 pub(crate) mod db;
 pub(crate) mod emoji;
 pub(crate) mod emotion;
@@ -273,8 +274,22 @@ impl Drop for RuntimeShutdownGuard {
 #[cfg(feature = "plugin")]
 #[unsafe(no_mangle)]
 pub extern "C" fn plugin_main() {
+    // 全量清理必须在日志/配置/状态库打开任何文件之前完成，否则旧数据会被运行中的句柄占住
+    let wipe_outcome = crate::data_wipe::apply_pending(
+        &crate::config::default_data_path(),
+        crate::util::now_secs(),
+    );
     // 插件自己的日志管线：只装在本线程，绝不碰宿主的全局 dispatcher（见 logging 模块文档）
     logging::init();
+    match wipe_outcome {
+        Ok(Some(record)) => info!(
+            archive = %record.name,
+            moved = record.moved.len(),
+            "data_wipe: 启动前旧数据已移入 old 归档"
+        ),
+        Ok(None) => {}
+        Err(error) => error!(%error, "data_wipe: 启动前旧数据清理失败"),
+    }
     // 初始化与主循环整体兜住 panic：extern "C" 边界上的 panic 不是 unwind 而是 abort，
     // 一个插件的 bug 不该带走整个宿主进程。这里把它降级成一条 ERROR + 本线程结束。
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run_plugin));

@@ -206,6 +206,7 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 | `handlers.rs` | API 端点：config、memory、anti-injection 等 |
 | `log_api.rs` | 运行日志读取：滚动文件尾部解析、文件名白名单，供 WebUI 检索与问题定位；保留策略见 `log_files.rs` |
 | `backup.rs` | 数据备份 |
+| `data_wipe_api.rs` | 全量清理接口：登记/查看/取消清理安排，实际搬移在下次启动早期执行 |
 | `mod.rs` | HTTP 服务器（tiny_http） |
 
 ---
@@ -244,6 +245,7 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 | 状态管理 | `state/` | 共享状态、本地状态 |
 | 归档系统 | `archive/` | 工作记忆和长期记忆归档 |
 | 日志保留 | `log_files.rs` | 按 `log.retention_days` 清理过期滚动日志，与读路径共用文件名白名单 |
+| 数据全量清理 | `data_wipe.rs` | 启动前把旧数据移入 `old/<日期>_全量清理/` 归档，保留 `config.yaml`、`prompts/` 与可选表情包 |
 | 工具函数 | `util/` | 时间、文本、JSON 工具 |
 
 ---
@@ -261,6 +263,6 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 
 ## 文件统计
 
-- Rust 源文件：207（`src/**/*.rs` 的口径，含 `src/config/structs/` 与 `src/db/` 的 `state_json.rs`、`emotion.rs`、`quota.rs`、`shadow.rs`、`audit.rs`、`snapshot.rs`，以及 `src/util/jsonl.rs`、`src/util/ingest.rs`、`src/recall.rs`、`src/mute.rs`、`src/anti_injection/scan.rs`、`src/notice/tests.rs`、`src/request/tests.rs`、`src/schedule/store/tests.rs`、`src/conversation/perception/tests.rs`、`src/vision/tests.rs`、`src/world/share.rs`、`src/prompt/manager/tests.rs`、`src/prompt/manager/merge_tests.rs`、`src/voice/tests.rs`、`src/speech/tests.rs`、`src/conversation/handler/tests.rs` 与 `src/anti_injection/patterns/tables/` 的三个表文件）
+- Rust 源文件：210（`src/**/*.rs` 的口径，含 `src/config/structs/` 与 `src/db/` 的 `state_json.rs`、`emotion.rs`、`quota.rs`、`shadow.rs`、`audit.rs`、`snapshot.rs`，以及 `src/util/jsonl.rs`、`src/util/ingest.rs`、`src/recall.rs`、`src/mute.rs`、`src/anti_injection/scan.rs`、`src/notice/tests.rs`、`src/request/tests.rs`、`src/schedule/store/tests.rs`、`src/conversation/perception/tests.rs`、`src/vision/tests.rs`、`src/world/share.rs`、`src/prompt/manager/tests.rs`、`src/prompt/manager/merge_tests.rs`、`src/voice/tests.rs`、`src/speech/tests.rs`、`src/conversation/handler/tests.rs` 与 `src/anti_injection/patterns/tables/` 的三个表文件）
 - 配置结构体字段：200+
 - 数据持久化文件：JSON 格式，存储在 `data_dir()`
