@@ -35,7 +35,7 @@ pub(crate) enum Verdict {
 }
 
 /// 审阅者的判定与逐句评估
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Judgement {
     pub verdict: Verdict,
     pub assessment: Assessment,
@@ -77,14 +77,9 @@ fn review_material(history: &[(String, String)], user_content: &str, draft: &str
     sections.join("\n\n")
 }
 
-fn parse_score(item: &serde_json::Value, key: &str) -> Option<u8> {
-    let raw = item.get(key)?;
-    let value = raw.as_u64().or_else(|| {
-        raw.as_f64()
-            .filter(|value| value.is_finite())
-            .map(|value| value.round().max(0.0) as u64)
-    })?;
-    Some(value.min(3) as u8)
+fn parse_score(item: &serde_json::Value, key: &str) -> Option<f32> {
+    let value = item.get(key)?.as_f64()? as f32;
+    value.is_finite().then(|| value.clamp(0.0, 1.0))
 }
 
 fn parse_sentences(value: &serde_json::Value) -> Vec<SentenceMood> {
@@ -108,8 +103,8 @@ fn parse_sentences(value: &serde_json::Value) -> Vec<SentenceMood> {
             Some(SentenceMood {
                 text: text.to_string(),
                 emotion,
-                intensity: parse_score(item, "intensity").unwrap_or(1),
-                rebuttal: parse_score(item, "rebuttal").unwrap_or(0),
+                intensity: parse_score(item, "intensity").unwrap_or(0.5),
+                rebuttal: parse_score(item, "rebuttal").unwrap_or(0.0),
             })
         })
         .collect()
@@ -152,10 +147,11 @@ pub(crate) fn parse_verdict(raw: &str) -> Option<Judgement> {
     let sentence_max = sentences
         .iter()
         .map(|sentence| sentence.rebuttal)
-        .max()
-        .unwrap_or(0);
+        .fold(0.0_f32, f32::max);
     let assessment = Assessment {
-        rebuttal: parse_score(&value, "rebuttal").unwrap_or(0).max(sentence_max),
+        rebuttal: parse_score(&value, "rebuttal")
+            .unwrap_or(0.0)
+            .max(sentence_max),
         sentences,
     };
     Some(Judgement {
@@ -228,7 +224,7 @@ pub(crate) fn review_reply(
     {
         judgement.verdict = Verdict::Revise {
             feedback: format!(
-                "这条草稿的反驳度是 {}/3，超过当前允许上限 {}/3。不要跟对方顶牛：先把对方的话接住，真有不同意见也只轻轻点出最关键的一处，或者先不反驳。",
+                "这条草稿的反驳度是 {:.2}，超过当前允许上限 {:.2}（0~1）。不要跟对方顶牛：先把对方的话接住，真有不同意见也只轻轻点出最关键的一处，或者先不反驳。",
                 judgement.assessment.rebuttal, limit
             ),
         };
@@ -364,28 +360,33 @@ mod tests {
 
     #[test]
     fn parses_rebuttal_and_sentence_emotions() {
-        let raw = r#"{"verdict":"pass","reason":"还行","feedback":"","rebuttal":1,"sentences":[
-            {"text":"你错了","emotion":"annoyed","intensity":2,"rebuttal":2},
-            {"text":"但是也行","emotion":"neutral","intensity":1,"rebuttal":1}
+        let raw = r#"{"verdict":"pass","reason":"还行","feedback":"","rebuttal":0.3,"sentences":[
+            {"text":"你错了","emotion":"annoyed","intensity":0.8,"rebuttal":0.75},
+            {"text":"但是也行","emotion":"neutral","intensity":0.4,"rebuttal":0.25}
         ]}"#;
         let judgement = parse_verdict(raw).expect("应当解析成功");
         assert_eq!(judgement.verdict, Verdict::Pass);
-        assert_eq!(judgement.assessment.rebuttal, 2, "整条反驳度不应低于最强一句");
+        assert!((judgement.assessment.rebuttal - 0.75).abs() < 1e-6, "整条反驳度不应低于最强一句");
         assert_eq!(judgement.assessment.sentences.len(), 2);
         assert_eq!(judgement.assessment.sentences[0].emotion, "annoyed");
-        assert_eq!(judgement.assessment.sentences[0].intensity, 2);
-        assert_eq!(judgement.assessment.sentences[0].rebuttal, 2);
-        assert_eq!(judgement.assessment.sentences[1].rebuttal, 1);
+        assert!((judgement.assessment.sentences[0].intensity - 0.8).abs() < 1e-6);
+        assert!((judgement.assessment.sentences[0].rebuttal - 0.75).abs() < 1e-6);
+        assert!((judgement.assessment.sentences[1].rebuttal - 0.25).abs() < 1e-6);
     }
 
     #[test]
     fn clamps_emotion_scores_and_fills_empty_emotion() {
         let raw = r#"{"verdict":"revise","reason":"太冲","feedback":"收一点","rebuttal":9,"sentences":[{"text":"滚","emotion":"","intensity":7,"rebuttal":4}]}"#;
         let judgement = parse_verdict(raw).expect("应当解析成功");
-        assert_eq!(judgement.assessment.rebuttal, 3);
+        assert!((judgement.assessment.rebuttal - 1.0).abs() < 1e-6);
         assert_eq!(judgement.assessment.sentences[0].emotion, "neutral");
-        assert_eq!(judgement.assessment.sentences[0].intensity, 3);
-        assert_eq!(judgement.assessment.sentences[0].rebuttal, 3);
+        assert!((judgement.assessment.sentences[0].intensity - 1.0).abs() < 1e-6);
+        assert!((judgement.assessment.sentences[0].rebuttal - 1.0).abs() < 1e-6);
+        let low = parse_verdict(r#"{"verdict":"pass","rebuttal":-2.5,"sentences":[{"text":"好","emotion":"warm"}]}"#)
+            .expect("应当解析成功");
+        assert_eq!(low.assessment.rebuttal, 0.0);
+        assert_eq!(low.assessment.sentences[0].intensity, 0.5, "缺省强度取中值");
+        assert_eq!(low.assessment.sentences[0].rebuttal, 0.0);
     }
 
     #[test]

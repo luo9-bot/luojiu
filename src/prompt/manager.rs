@@ -715,7 +715,8 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
             PREV_SELF_REVIEW_BEFORE_TEXT_COVERAGE,
             PREV_SELF_REVIEW_BEFORE_THOUGHT_LEAK,
             PREV_SELF_REVIEW_BEFORE_BUBBLE_PACING,
-            PREV_SELF_REVIEW_BEFORE_REBUTTAL_LIMIT
+            PREV_SELF_REVIEW_BEFORE_REBUTTAL_LIMIT,
+            PREV_SELF_REVIEW_BEFORE_REBUTTAL_FLOAT
         ),
     ]
 }
@@ -770,6 +771,10 @@ const PREV_SELF_REVIEW_BEFORE_BUBBLE_PACING: &str =
 /// 上一版内置 `self_review.prompt`（补充反驳度与逐句情绪评估之前）
 const PREV_SELF_REVIEW_BEFORE_REBUTTAL_LIMIT: &str =
     include_str!("../../defaults/legacy/self_review.pre-rebuttal-limit.prompt");
+
+/// 上一版内置 `self_review.prompt`（反驳度与情绪强度改为 0~1 浮点之前）
+const PREV_SELF_REVIEW_BEFORE_REBUTTAL_FLOAT: &str =
+    include_str!("../../defaults/legacy/self_review.pre-rebuttal-float.prompt");
 
 #[cfg(test)]
 mod tests;

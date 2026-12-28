@@ -16,8 +16,8 @@
 - `defaults/voice.prompt` 是群聊/私聊表达主提示，`defaults/core_rules.prompt` 是输出规范；两者措辞直接影响真人感。
 
 ## 二次审阅与反驳度
-- `src/voice/review.rs` 的发言前二次判定走 `analyze_messages_json`：审阅提示词必须含 JSON 字样与样例，返回 `verdict`、`reason`、`feedback`、`rebuttal` 与逐句 `sentences`（`text` / `emotion` / `intensity` / `rebuttal`）。
-- 软件取整条与逐句最大反驳度的较大值；超过 `mind/rebuttal.rs` 的当前上限（正常 2，近期连续高反驳时收紧到 1）且不是 silent 时强制 revise。解析失败仍放行原草稿。
+- `src/voice/review.rs` 的发言前二次判定走 `analyze_messages_json`：审阅提示词必须含 JSON 字样与样例，返回 `verdict`、`reason`、`feedback`、`rebuttal` 与逐句 `sentences`（`text` / `emotion` / `intensity` / `rebuttal`）；反驳度与情绪强度都是 0.0~1.0 浮点，解析时夹到该区间。
+- 软件取整条与逐句最大反驳度的较大值；超过 `mind/rebuttal.rs` 的当前上限（正常 0.65，近期连续高反驳时收紧到 0.35）且不是 silent 时强制 revise。解析失败仍放行原草稿。
 - 审阅提示词位于 `defaults/self_review.prompt`，其中 `{max_reply_chars}`、`{rebuttal_limit}` 由审阅渲染时填入。
 
 ## 工具循环

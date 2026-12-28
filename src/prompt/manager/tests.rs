@@ -185,6 +185,7 @@ fn bubble_pacing_history_keeps_previous_prompts() {
     check("voice", PREV_VOICE_BEFORE_BUBBLE_PACING);
     check("self_review", PREV_SELF_REVIEW_BEFORE_BUBBLE_PACING);
     check("self_review", PREV_SELF_REVIEW_BEFORE_REBUTTAL_LIMIT);
+    check("self_review", PREV_SELF_REVIEW_BEFORE_REBUTTAL_FLOAT);
 }
 
 #[test]
