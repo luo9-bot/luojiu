@@ -671,7 +671,8 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
             "core_rules",
             "../../defaults/core_rules.prompt",
             PREV_CORE_RULES_BEFORE_ACTIVITY,
-            PREV_CORE_RULES_BEFORE_BUBBLE_PACING
+            PREV_CORE_RULES_BEFORE_BUBBLE_PACING,
+            PREV_CORE_RULES_BEFORE_SPLIT_BUBBLES
         ),
         tpl!(
             "voice",
@@ -680,7 +681,8 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
             PREV_VOICE_BEFORE_BATCH_DECISION,
             PREV_VOICE_BEFORE_HAND_FEEL,
             PREV_VOICE_BEFORE_PLAN_COMPLETION,
-            PREV_VOICE_BEFORE_BUBBLE_PACING
+            PREV_VOICE_BEFORE_BUBBLE_PACING,
+            PREV_VOICE_BEFORE_SPLIT_BUBBLES
         ),
         tpl!(
             "task_progress",
@@ -716,7 +718,8 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
             PREV_SELF_REVIEW_BEFORE_THOUGHT_LEAK,
             PREV_SELF_REVIEW_BEFORE_BUBBLE_PACING,
             PREV_SELF_REVIEW_BEFORE_REBUTTAL_LIMIT,
-            PREV_SELF_REVIEW_BEFORE_REBUTTAL_FLOAT
+            PREV_SELF_REVIEW_BEFORE_REBUTTAL_FLOAT,
+            PREV_SELF_REVIEW_BEFORE_SPLIT_BUBBLES
         ),
     ]
 }
@@ -775,6 +778,18 @@ const PREV_SELF_REVIEW_BEFORE_REBUTTAL_LIMIT: &str =
 /// 上一版内置 `self_review.prompt`（反驳度与情绪强度改为 0~1 浮点之前）
 const PREV_SELF_REVIEW_BEFORE_REBUTTAL_FLOAT: &str =
     include_str!("../../defaults/legacy/self_review.pre-rebuttal-float.prompt");
+
+/// 上一版内置 `core_rules.prompt`（改为保留自然短气泡之前）
+const PREV_CORE_RULES_BEFORE_SPLIT_BUBBLES: &str =
+    include_str!("../../defaults/legacy/core_rules.pre-split-bubbles.prompt");
+
+/// 上一版内置 `voice.prompt`（改为保留自然短气泡之前）
+const PREV_VOICE_BEFORE_SPLIT_BUBBLES: &str =
+    include_str!("../../defaults/legacy/voice.pre-split-bubbles.prompt");
+
+/// 上一版内置 `self_review.prompt`（改为保留自然短气泡之前）
+const PREV_SELF_REVIEW_BEFORE_SPLIT_BUBBLES: &str =
+    include_str!("../../defaults/legacy/self_review.pre-split-bubbles.prompt");
 
 #[cfg(test)]
 mod tests;

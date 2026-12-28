@@ -147,41 +147,7 @@ pub(crate) fn split_segments(normalized_reply: &str) -> Vec<String> {
     segments
 }
 
-/// 文本是否以停顿/句末标点结尾（忽略收尾引号与括号）
-fn ends_with_break(text: &str) -> bool {
-    for c in text.chars().rev() {
-        if c.is_whitespace() || CLOSING_PUNCTUATION.contains(&c) {
-            continue;
-        }
-        return BREAK_PUNCTUATION.contains(&c);
-    }
-    false
-}
-
-/// 文本是否以停顿标点开头
-fn starts_with_break(text: &str) -> bool {
-    text.chars()
-        .find(|c| !c.is_whitespace())
-        .is_some_and(|c| BREAK_PUNCTUATION.contains(&c))
-}
-
-/// 把几段短话并成一段：缺标点的交界补中文逗号，已有标点保持原样
-fn merge_raw_segments(raw: &[String]) -> String {
-    let mut merged = String::new();
-    for segment in raw {
-        let segment = segment.trim();
-        if segment.is_empty() {
-            continue;
-        }
-        if !merged.is_empty() && !ends_with_break(&merged) && !starts_with_break(segment) {
-            merged.push('，');
-        }
-        merged.push_str(segment);
-    }
-    strip_trailing_continuation(&merged)
-}
-
-/// 把超过长度上限的一段话按标点自然断句，优先在标点后断开
+/// 把一个超过长度上限的气泡按标点自然断句，优先在标点后断开
 ///
 /// 句尾续接标点会被收起；完全没有标点的长句在最近的上限位置硬分。
 fn split_text_to_limit(text: &str, limit: usize) -> Vec<String> {
@@ -231,24 +197,27 @@ fn split_text_to_limit(text: &str, limit: usize) -> Vec<String> {
 
 /// 把一次 AI 回复整形为气泡序列
 ///
-/// - 几句话加起来不超过上限时并成一条，缺标点的交界补逗号；
-/// - 超过上限时优先在标点处断句，每条不超过上限；没有标点的长句按上限硬分；
+/// - 保留她自己的短气泡：模型用 |^| 或换行分开的短句不会硬并成一条长消息；
+/// - 单个气泡超过上限时按标点自然断句，每条不超过上限；没有标点的长句按上限硬分；
 /// - 最多 4 条气泡，超出部分并入最后一条。
 pub(crate) fn shape_ai_reply(normalized_reply: &str, max_chars: usize) -> Vec<String> {
     let raw = split_raw_segments(normalized_reply);
     if raw.is_empty() {
         return raw;
     }
-    let merged = merge_raw_segments(&raw);
-    if merged.is_empty() {
-        return Vec::new();
-    }
     let limit = max_chars.max(1);
-    let bubbles = if merged.chars().count() <= limit {
-        vec![merged]
-    } else {
-        split_text_to_limit(&merged, limit)
-    };
+    let mut bubbles = Vec::new();
+    for segment in raw {
+        let segment = strip_trailing_continuation(&segment);
+        if segment.is_empty() {
+            continue;
+        }
+        if segment.chars().count() <= limit {
+            bubbles.push(segment);
+        } else {
+            bubbles.extend(split_text_to_limit(&segment, limit));
+        }
+    }
     cap_segment_count(bubbles)
 }
 
@@ -319,22 +288,31 @@ mod tests {
     }
 
     #[test]
-    fn short_reply_merges_into_one_bubble() {
+    fn short_reply_keeps_natural_bubbles() {
         assert_eq!(
             shape_ai_reply("泡面汤不给我喝了|^|你今天怎么回事", 30),
-            vec!["泡面汤不给我喝了，你今天怎么回事"]
+            vec!["泡面汤不给我喝了", "你今天怎么回事"]
         );
         assert_eq!(
             shape_ai_reply("猜的\n又没规定土豆必须是女的", 30),
-            vec!["猜的，又没规定土豆必须是女的"]
+            vec!["猜的", "又没规定土豆必须是女的"]
         );
         assert_eq!(
             shape_ai_reply("吃了吗？|^|没吃", 30),
-            vec!["吃了吗？没吃"]
+            vec!["吃了吗？", "没吃"]
         );
         assert_eq!(
             shape_ai_reply("我觉得，|^|还是算了", 30),
-            vec!["我觉得，还是算了"]
+            vec!["我觉得", "还是算了"]
+        );
+    }
+
+    #[test]
+    fn long_bubble_splits_while_short_neighbors_stay_separate() {
+        let bubbles = shape_ai_reply("短|^|今天天气真不错，我们出去玩吧，顺便买点吃的", 10);
+        assert_eq!(
+            bubbles,
+            vec!["短", "今天天气真不错", "我们出去玩吧", "顺便买点吃的"]
         );
     }
 
