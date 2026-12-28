@@ -34,8 +34,10 @@ const SILENT_MARKER: &str = "（沉默）";
 
 fn reviewer_system_prompt() -> String {
     let cfg = crate::config::get();
+    let max_chars = cfg.style.max_reply_chars.to_string();
     let mut vars = HashMap::new();
     vars.insert("bot_name", cfg.bot_name.as_str());
+    vars.insert("max_reply_chars", max_chars.as_str());
     crate::prompt::PromptManager::get().render("self_review", &vars)
 }
 

@@ -13,7 +13,7 @@
 //! 分工：
 //! - 落库在消息路径上（与 `开启对话` 同级）；
 //! - 到点扫描在 `maintenance` 的后台线程里，误差 ≤ 检查间隔（默认 60s）；
-//! - 投递走 `sender::safe_send_quiet`（自己开线程发送）。
+//! - 投递走 `sender::safe_send_system_quiet`（系统分段原样发送、自己开线程）。
 //!
 //! 行尾：LF。
 
@@ -364,7 +364,7 @@ pub(crate) fn fire_due() {
                 format!("提醒你一下：{}", row.content)
             };
             let (group_id, user_id) = if group { (row.target, 0) } else { (0, row.target) };
-            crate::sender::safe_send_quiet(group_id, user_id, &text);
+            crate::sender::safe_send_system_quiet(group_id, user_id, &text);
             info!(id = row.id, group, target = row.target, "reminder: 已投递");
         } else {
             debug!(id = row.id, group, target = row.target, "reminder: 会话已关闭，跳过投递");

@@ -88,6 +88,9 @@ mod sender {
     pub fn safe_send_quiet(_group_id: u64, _user_id: u64, _reply: &str) -> bool {
         true
     }
+    pub fn safe_send_system_quiet(_group_id: u64, _user_id: u64, _reply: &str) -> bool {
+        true
+    }
     pub fn safe_send_quiet_quoting(
         _group_id: u64,
         _user_id: u64,

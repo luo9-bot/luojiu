@@ -172,6 +172,21 @@ fn voice_history_keeps_the_pre_hand_feel_draft() {
 }
 
 #[test]
+fn bubble_pacing_history_keeps_previous_prompts() {
+    let check = |name: &str, old: &str| {
+        let (_, current, history) = defaults()
+            .into_iter()
+            .find(|(n, _, _)| *n == name)
+            .expect("模板应当存在");
+        assert!(history.contains(&old), "模板 {name} 缺少气泡整形前的历史版本");
+        assert_ne!(old, current);
+    };
+    check("core_rules", PREV_CORE_RULES_BEFORE_BUBBLE_PACING);
+    check("voice", PREV_VOICE_BEFORE_BUBBLE_PACING);
+    check("self_review", PREV_SELF_REVIEW_BEFORE_BUBBLE_PACING);
+}
+
+#[test]
 fn every_builtin_template_has_a_name_and_content() {
     for (name, current, previous) in defaults() {
         assert!(!name.is_empty());

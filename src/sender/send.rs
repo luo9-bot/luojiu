@@ -1,8 +1,9 @@
 //! 消息发送：底层发送、打字延迟、安全检查
 //!
-//! 分段由她自己的输出决定（|^| 和换行），发送端只负责节奏：
-//! 打字速度受电量/节律/注意力影响，首条消息前有思考延迟，
-//! 段间隔按下一条的字数模拟"先把下一条打完再发"的真人节奏。
+//! AI 回复的气泡数量与长度由发送端整形：短回复并成一条，超过
+//! `style.max_reply_chars` 才按标点断句；系统消息仍按 |^| 和换行原样分段。
+//! 发送端同时负责节奏：打字速度受电量/节律/注意力影响，首条消息前有思考延迟，
+//! 气泡间隔按下一条的字数模拟"先把下一条打完再发"的真人节奏。
 //!
 //! 节奏等待必须发生在**决策之外**：群聊批次由一个串行队列线程处理，
 //! 如果发送时在那里 `sleep` 打字时间，同一个群里后到的消息就要排队
@@ -15,7 +16,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 use tracing::{info, warn};
 
-use super::segments::{clean_reply, normalize_segment_sep, split_segments};
+use super::segments::{clean_reply, normalize_segment_sep, shape_ai_reply, split_segments};
 use super::timing::ResponseTiming;
 use crate::anti_injection;
 use crate::config;
@@ -121,7 +122,7 @@ pub(crate) fn send_with_typing(
     let timing = current_timing();
 
     let normalized = normalize_segment_sep(reply);
-    let parts = split_segments(&normalized);
+    let parts = shape_ai_reply(&normalized, cfg.style.max_reply_chars);
     let cap = cfg.conversation.max_typing_delay_ms;
 
     for (i, text) in parts.iter().enumerate() {
@@ -146,7 +147,7 @@ pub(crate) fn send_with_typing(
     }
 }
 
-/// 发送消息 (无延迟)，自动处理 |^| 和换行分割
+/// 系统消息发送（无延迟）：按 |^| 和换行原样分割，不做 AI 气泡合并
 pub(crate) fn send_msg(group_id: u64, user_id: u64, text: &str) {
     let normalized = normalize_segment_sep(text);
     let segments = split_segments(&normalized);
@@ -155,14 +156,17 @@ pub(crate) fn send_msg(group_id: u64, user_id: u64, text: &str) {
     }
 }
 
-/// 发送消息，分段之间带随机节奏（用于主动消息，避免机械同秒连发）
-fn send_msg_rhythmic(group_id: u64, user_id: u64, text: &str, quote: Option<i64>) {
+/// 依次发送气泡，气泡之间带随机节奏（避免机械同秒连发）
+fn send_rhythmic_segments(
+    group_id: u64,
+    user_id: u64,
+    segments: &[String],
+    quote: Option<i64>,
+) {
     let _guard = lock_conversation(conversation_key(group_id, user_id));
-    let normalized = normalize_segment_sep(text);
-    let segments = split_segments(&normalized);
     for (i, segment) in segments.iter().enumerate() {
         raw_send_msg(group_id, user_id, segment, quote.filter(|_| i == 0));
-        if i < segments.len() - 1 {
+        if i + 1 < segments.len() {
             let delay_ms = 600 + fastrand::u64(0..1200);
             if !crate::shutdown::sleep(Duration::from_millis(delay_ms)) {
                 return;
@@ -171,7 +175,52 @@ fn send_msg_rhythmic(group_id: u64, user_id: u64, text: &str, quote: Option<i64>
     }
 }
 
-/// 安全发送 AI 生成的消息：clean_reply + check_output + 分割 + 打字延迟
+/// AI 的安静发送：按气泡整形后带节奏发出去
+fn send_ai_msg_rhythmic(group_id: u64, user_id: u64, text: &str, quote: Option<i64>) {
+    let normalized = normalize_segment_sep(text);
+    let segments = shape_ai_reply(&normalized, config::get().style.max_reply_chars);
+    send_rhythmic_segments(group_id, user_id, &segments, quote);
+}
+
+/// 系统消息的安静发送：逐行/分段原样投递，不做 AI 气泡合并
+fn send_system_msg_rhythmic(group_id: u64, user_id: u64, text: &str) {
+    let normalized = normalize_segment_sep(text);
+    let segments = split_segments(&normalized);
+    send_rhythmic_segments(group_id, user_id, &segments, None);
+}
+
+/// 输出安全检查结果
+enum OutputScreen {
+    /// 原样通过
+    Pass(String),
+    /// 被拦截但允许发送脱敏版本
+    Sanitized(String),
+    /// 被拦截且没有可用文本
+    Blocked,
+}
+
+/// 统一出口安全检查：清理标签/emoji 并过防注入滤壳
+fn screen_output(group_id: u64, user_id: u64, reply: &str) -> OutputScreen {
+    let cleaned = clean_reply(reply);
+    let cfg = config::get();
+    let check = anti_injection::check_output(user_id, &cleaned, &cfg.anti_injection);
+    if check.passed {
+        return OutputScreen::Pass(cleaned);
+    }
+    warn!(
+        user_id,
+        group_id,
+        issues = ?check.issues,
+        action = ?check.action,
+        "sender: 消息被安全系统拦截"
+    );
+    match check.sanitized {
+        Some(sanitized) => OutputScreen::Sanitized(sanitized),
+        None => OutputScreen::Blocked,
+    }
+}
+
+/// 安全发送 AI 生成的消息：clean_reply + check_output + 气泡整形 + 打字延迟
 ///
 /// `incoming` 是她正在回应的原文（用于估算阅读时间）；传空串表示
 /// 没有具体原文（主动消息、表情包后的补话）。
@@ -187,23 +236,17 @@ pub(crate) fn safe_send_quoting(
     incoming: &str,
     quote: Option<i64>,
 ) -> bool {
-    let cleaned = clean_reply(reply);
-    let cfg = config::get();
-    let check = anti_injection::check_output(user_id, &cleaned, &cfg.anti_injection);
-    if !check.passed {
-        warn!(
-            user_id, group_id,
-            issues = ?check.issues,
-            action = ?check.action,
-            "sender: AI 消息被安全系统拦截"
-        );
-        if let Some(sanitized) = check.sanitized {
-            spawn_typed_send(group_id, user_id, sanitized, incoming.to_string(), quote);
+    match screen_output(group_id, user_id, reply) {
+        OutputScreen::Pass(cleaned) => {
+            spawn_typed_send(group_id, user_id, cleaned, incoming.to_string(), quote);
+            true
         }
-        return false;
+        OutputScreen::Sanitized(sanitized) => {
+            spawn_typed_send(group_id, user_id, sanitized, incoming.to_string(), quote);
+            false
+        }
+        OutputScreen::Blocked => false,
     }
-    spawn_typed_send(group_id, user_id, cleaned, incoming.to_string(), quote);
-    true
 }
 
 /// 在独立线程里按她的节奏把消息发出去
@@ -219,35 +262,44 @@ fn spawn_typed_send(
     });
 }
 
-/// 安静版安全发送：无打字延迟，同样不阻塞调用方
-pub(crate) fn safe_send_quiet(group_id: u64, user_id: u64, reply: &str) -> bool {
-    safe_send_quiet_quoting(group_id, user_id, reply, None)
-}
-
-/// 同 [`safe_send_quiet`]，第一条气泡引用 `quote` 指向的消息（群聊与私聊通用）
+/// 安静版安全发送 AI 消息：无打字延迟，同样不阻塞调用方；
+/// 第一条气泡可引用 `quote` 指向的消息（群聊与私聊通用）
 pub(crate) fn safe_send_quiet_quoting(
     group_id: u64,
     user_id: u64,
     reply: &str,
     quote: Option<i64>,
 ) -> bool {
-    let cleaned = clean_reply(reply);
-    let cfg = config::get();
-    let check = anti_injection::check_output(user_id, &cleaned, &cfg.anti_injection);
-    if !check.passed {
-        warn!(
-            user_id, group_id,
-            issues = ?check.issues,
-            action = ?check.action,
-            "sender: AI 消息被安全系统拦截"
-        );
-        if let Some(sanitized) = check.sanitized {
-            crate::logging::spawn(move || send_msg_rhythmic(group_id, user_id, &sanitized, quote));
+    match screen_output(group_id, user_id, reply) {
+        OutputScreen::Pass(cleaned) => {
+            crate::logging::spawn(move || send_ai_msg_rhythmic(group_id, user_id, &cleaned, quote));
+            true
         }
-        return false;
+        OutputScreen::Sanitized(sanitized) => {
+            crate::logging::spawn(move || {
+                send_ai_msg_rhythmic(group_id, user_id, &sanitized, quote)
+            });
+            false
+        }
+        OutputScreen::Blocked => false,
     }
-    crate::logging::spawn(move || send_msg_rhythmic(group_id, user_id, &cleaned, quote));
-    true
+}
+
+/// 安全发送系统消息（提醒等）：逐行/分段原样投递，同样不阻塞调用方
+pub(crate) fn safe_send_system_quiet(group_id: u64, user_id: u64, reply: &str) -> bool {
+    match screen_output(group_id, user_id, reply) {
+        OutputScreen::Pass(cleaned) => {
+            crate::logging::spawn(move || send_system_msg_rhythmic(group_id, user_id, &cleaned));
+            true
+        }
+        OutputScreen::Sanitized(sanitized) => {
+            crate::logging::spawn(move || {
+                send_system_msg_rhythmic(group_id, user_id, &sanitized)
+            });
+            false
+        }
+        OutputScreen::Blocked => false,
+    }
 }
 
 #[cfg(test)]

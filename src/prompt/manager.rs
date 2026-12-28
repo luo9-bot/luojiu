@@ -670,7 +670,8 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
         tpl!(
             "core_rules",
             "../../defaults/core_rules.prompt",
-            PREV_CORE_RULES_BEFORE_ACTIVITY
+            PREV_CORE_RULES_BEFORE_ACTIVITY,
+            PREV_CORE_RULES_BEFORE_BUBBLE_PACING
         ),
         tpl!(
             "voice",
@@ -678,7 +679,8 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
             PREV_VOICE_BEFORE_SPEAK_GATE,
             PREV_VOICE_BEFORE_BATCH_DECISION,
             PREV_VOICE_BEFORE_HAND_FEEL,
-            PREV_VOICE_BEFORE_PLAN_COMPLETION
+            PREV_VOICE_BEFORE_PLAN_COMPLETION,
+            PREV_VOICE_BEFORE_BUBBLE_PACING
         ),
         tpl!(
             "task_progress",
@@ -711,7 +713,8 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
             "self_review",
             "../../defaults/self_review.prompt",
             PREV_SELF_REVIEW_BEFORE_TEXT_COVERAGE,
-            PREV_SELF_REVIEW_BEFORE_THOUGHT_LEAK
+            PREV_SELF_REVIEW_BEFORE_THOUGHT_LEAK,
+            PREV_SELF_REVIEW_BEFORE_BUBBLE_PACING
         ),
     ]
 }
@@ -750,6 +753,18 @@ const PREV_SELF_REVIEW_BEFORE_TEXT_COVERAGE: &str =
 /// 上一版内置 self_review.prompt（补充“内心活动不是发言”之前）
 const PREV_SELF_REVIEW_BEFORE_THOUGHT_LEAK: &str =
     include_str!("../../defaults/legacy/self_review.pre-thought-leak.prompt");
+
+/// 上一版内置 `core_rules.prompt`（改造回复气泡与话量约束之前）
+const PREV_CORE_RULES_BEFORE_BUBBLE_PACING: &str =
+    include_str!("../../defaults/legacy/core_rules.pre-bubble-pacing.prompt");
+
+/// 上一版内置 `voice.prompt`（改造回复气泡与话量约束之前）
+const PREV_VOICE_BEFORE_BUBBLE_PACING: &str =
+    include_str!("../../defaults/legacy/voice.pre-bubble-pacing.prompt");
+
+/// 上一版内置 `self_review.prompt`（补充话量与拆条检查之前）
+const PREV_SELF_REVIEW_BEFORE_BUBBLE_PACING: &str =
+    include_str!("../../defaults/legacy/self_review.pre-bubble-pacing.prompt");
 
 #[cfg(test)]
 mod tests;
