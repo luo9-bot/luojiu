@@ -119,7 +119,7 @@ pub(crate) enum Scope {
 
 impl Scope {
     /// 状态文件里的键：`g<群号>` / `p<QQ号>`
-    fn key(self) -> String {
+    pub(super) fn key(self) -> String {
         match self {
             Scope::Group(id) => format!("g{id}"),
             Scope::Private(id) => format!("p{id}"),

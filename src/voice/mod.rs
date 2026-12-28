@@ -308,6 +308,13 @@ pub(crate) fn speak_group(
         user_content.push_str("\n\n");
         user_content.push_str(&block);
     }
+    // 她最近接话的姿态：连续反驳偏高时把这件事递回给她自己看见
+    if let Some(block) =
+        mind::rebuttal::context_block(mind::voice_habits::Scope::Group(group_id))
+    {
+        user_content.push_str("\n\n");
+        user_content.push_str(&block);
+    }
     // 风格神经元：从她自己的回复记录学来的统计先验（有训练产物时才出现）
     if let Some(block) = style_block(group_id, &new_perceptions, primary) {
         user_content.push_str("\n\n");
@@ -370,6 +377,7 @@ pub(crate) fn speak_group(
                 &user_content,
                 &images,
                 &reply,
+                Some(mind::voice_habits::Scope::Group(group_id)),
             ) {
                 review::Outcome::Reply(reply) => {
                     VoiceAction::Reply { text: reply, quote: ai_quote }
@@ -486,6 +494,13 @@ pub(crate) fn speak_private(
         user_content.push_str("\n\n");
         user_content.push_str(&block);
     }
+    // 她最近接话的姿态：连续反驳偏高时把这件事递回给她自己看见
+    if let Some(block) =
+        mind::rebuttal::context_block(mind::voice_habits::Scope::Private(user_id))
+    {
+        user_content.push_str("\n\n");
+        user_content.push_str(&block);
+    }
 
     debug!(user_id, "voice: private thinking");
 
@@ -528,6 +543,7 @@ pub(crate) fn speak_private(
                 &user_content,
                 &images,
                 &reply,
+                Some(mind::voice_habits::Scope::Private(user_id)),
             ) {
                 review::Outcome::Reply(reply) => {
                     VoiceAction::Reply { text: reply, quote: ai_quote }
@@ -691,7 +707,7 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
 
     let action = match raw_action {
         WakeAction::Speak { text, reply_to } => {
-            match review::review_reply(&system, &history, &decision_content, &[], &text) {
+            match review::review_reply(&system, &history, &decision_content, &[], &text, None) {
                 review::Outcome::Reply(text) => WakeAction::Speak { text, reply_to },
                 review::Outcome::Silent => WakeAction::Silent,
             }

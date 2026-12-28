@@ -45,6 +45,9 @@ pub(crate) struct ChatRequest {
     /// DeepSeek 思考模式控制：{"type": "disabled"} 禁用思考，提升 tool_calls 返回率
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking: Option<serde_json::Value>,
+    /// 结构化 JSON 输出约束（如 {"type":"json_object"}）
+    #[serde(rename = "response_format", skip_serializing_if = "Option::is_none")]
+    pub response_format: Option<serde_json::Value>,
 }
 
 // ── 多模态消息内容 ──────────────────────────────────────────────

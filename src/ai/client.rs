@@ -322,6 +322,7 @@ mod tests {
             tools: None,
             tool_choice: None,
             thinking: None,
+            response_format: None,
         };
         // ChatResponse 没有实现 Debug，因此不能用 expect_err
         let error = match chat_completion(&req) {

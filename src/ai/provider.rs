@@ -208,6 +208,7 @@ fn analysis_request(
     messages: Vec<ChatMessage>,
     tools: Option<Vec<Tool>>,
     tool_choice: Option<serde_json::Value>,
+    response_format: Option<serde_json::Value>,
 ) -> ChatRequest {
     let cfg = config::get();
     ChatRequest {
@@ -221,6 +222,7 @@ fn analysis_request(
         tools,
         tool_choice,
         thinking: Some(serde_json::json!({"type": "disabled"})),
+        response_format,
     }
 }
 
@@ -231,7 +233,24 @@ pub(crate) fn analyze_messages(
     prompt_name: &str,
 ) -> Result<String, String> {
     let cfg = config::get();
-    let req = analysis_request(tier.model_name(&cfg), messages, None, None);
+    let req = analysis_request(tier.model_name(&cfg), messages, None, None, None);
+    completion_text(&req, prompt_name)
+}
+
+/// 带 JSON Output 约束的分析调用：要求上游按 json_object 返回合法 JSON
+pub(crate) fn analyze_messages_json(
+    tier: ModelTier,
+    messages: Vec<ChatMessage>,
+    prompt_name: &str,
+) -> Result<String, String> {
+    let cfg = config::get();
+    let req = analysis_request(
+        tier.model_name(&cfg),
+        messages,
+        None,
+        None,
+        Some(serde_json::json!({"type": "json_object"})),
+    );
     completion_text(&req, prompt_name)
 }
 
@@ -270,6 +289,7 @@ pub(crate) fn complete_messages(
         tools: None,
         tool_choice: None,
         thinking: Some(serde_json::json!({"type": "disabled"})),
+        response_format: None,
     };
     completion_text(&req, prompt_name)
 }
@@ -308,6 +328,7 @@ pub(crate) fn analyze_with_tools(
             messages,
             Some(tools.to_vec()),
             Some(serde_json::json!("auto")),
+            None,
         );
 
         debug!(

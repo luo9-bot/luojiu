@@ -13,6 +13,7 @@ pub(crate) mod foraging;
 pub(crate) mod growth_lab;
 pub(crate) mod persons;
 pub(crate) mod recall;
+pub(crate) mod rebuttal;
 pub(crate) mod security;
 pub(crate) mod self_model;
 pub(crate) mod sensation;

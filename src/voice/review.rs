@@ -4,6 +4,9 @@
 //! 判断草稿是否准确、自然、适合直接发出去。通过才发送；需要修改时带具体意见
 //! 让主模型重写一次；审阅认为不该说则保持沉默。
 //!
+//! 审阅同时用 JSON Output 给草稿与每一句打反驳度、情绪标签和情绪强度；软件在
+//! 审阅结果之上按近期趋势收紧反驳度上限，连续顶回去时把上限从 2 降到 1。
+//!
 //! 审阅本身是质量门槛，不是安全滤壳：防注入与内容安全仍由原有链路独立负责。
 //! 审阅接口不可用或输出无法解析时放行原草稿并留痕，避免额外故障让对话失声。
 
@@ -12,6 +15,8 @@ use std::collections::HashMap;
 use tracing::{debug, warn};
 
 use crate::ai::{ALL_TOOL_NAMES, ChatMessage};
+use crate::mind::rebuttal::{self, Assessment, SentenceMood};
+use crate::mind::voice_habits::Scope;
 
 /// 审阅后允许直接发送的最终结果
 pub(crate) enum Outcome {
@@ -29,15 +34,24 @@ pub(crate) enum Verdict {
     Silent,
 }
 
+/// 审阅者的判定与逐句评估
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Judgement {
+    pub verdict: Verdict,
+    pub assessment: Assessment,
+}
+
 /// 重写时用来表示“保持沉默”的固定标记
 const SILENT_MARKER: &str = "（沉默）";
 
-fn reviewer_system_prompt() -> String {
+fn reviewer_system_prompt(scope: Option<Scope>) -> String {
     let cfg = crate::config::get();
     let max_chars = cfg.style.max_reply_chars.to_string();
+    let rebuttal_limit = rebuttal::limit_for(scope).to_string();
     let mut vars = HashMap::new();
     vars.insert("bot_name", cfg.bot_name.as_str());
     vars.insert("max_reply_chars", max_chars.as_str());
+    vars.insert("rebuttal_limit", rebuttal_limit.as_str());
     crate::prompt::PromptManager::get().render("self_review", &vars)
 }
 
@@ -63,8 +77,46 @@ fn review_material(history: &[(String, String)], user_content: &str, draft: &str
     sections.join("\n\n")
 }
 
-/// 解析审阅者返回的 JSON 判定
-pub(crate) fn parse_verdict(raw: &str) -> Option<Verdict> {
+fn parse_score(item: &serde_json::Value, key: &str) -> Option<u8> {
+    let raw = item.get(key)?;
+    let value = raw.as_u64().or_else(|| {
+        raw.as_f64()
+            .filter(|value| value.is_finite())
+            .map(|value| value.round().max(0.0) as u64)
+    })?;
+    Some(value.min(3) as u8)
+}
+
+fn parse_sentences(value: &serde_json::Value) -> Vec<SentenceMood> {
+    let Some(items) = value.get("sentences").and_then(|item| item.as_array()) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let text = item.get("text")?.as_str()?.trim();
+            if text.is_empty() {
+                return None;
+            }
+            let emotion = item
+                .get("emotion")
+                .and_then(|value| value.as_str())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("neutral")
+                .to_string();
+            Some(SentenceMood {
+                text: text.to_string(),
+                emotion,
+                intensity: parse_score(item, "intensity").unwrap_or(1),
+                rebuttal: parse_score(item, "rebuttal").unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+/// 解析审阅者返回的 JSON 判定与逐句情绪/反驳评估
+pub(crate) fn parse_verdict(raw: &str) -> Option<Judgement> {
     let json = crate::ai::extract_json(raw)?;
     let value: serde_json::Value = serde_json::from_str(&json).ok()?;
     let verdict = value.get("verdict")?.as_str()?.trim().to_ascii_lowercase();
@@ -78,9 +130,9 @@ pub(crate) fn parse_verdict(raw: &str) -> Option<Verdict> {
         .and_then(|item| item.as_str())
         .unwrap_or("")
         .trim();
-    match verdict.as_str() {
-        "pass" => Some(Verdict::Pass),
-        "silent" => Some(Verdict::Silent),
+    let verdict = match verdict.as_str() {
+        "pass" => Verdict::Pass,
+        "silent" => Verdict::Silent,
         "revise" => {
             let guidance = if feedback.is_empty() {
                 reason
@@ -92,10 +144,24 @@ pub(crate) fn parse_verdict(raw: &str) -> Option<Verdict> {
             } else {
                 guidance.to_string()
             };
-            Some(Verdict::Revise { feedback })
+            Verdict::Revise { feedback }
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    let sentences = parse_sentences(&value);
+    let sentence_max = sentences
+        .iter()
+        .map(|sentence| sentence.rebuttal)
+        .max()
+        .unwrap_or(0);
+    let assessment = Assessment {
+        rebuttal: parse_score(&value, "rebuttal").unwrap_or(0).max(sentence_max),
+        sentences,
+    };
+    Some(Judgement {
+        verdict,
+        assessment,
+    })
 }
 
 fn is_silence_marker(text: &str) -> bool {
@@ -105,18 +171,26 @@ fn is_silence_marker(text: &str) -> bool {
     )
 }
 
+fn remember(scope: Option<Scope>, assessment: &Assessment) {
+    if let Some(scope) = scope {
+        rebuttal::observe(scope, assessment);
+    }
+}
+
 /// 审阅草稿并在需要时让主模型重写一次
 ///
 /// primary_system / history / user_content / images 是主模型生成草稿时
 /// 使用的同一份材料；images 必须已经通过 vision::prepare_chat_images 处理。
+/// scope 用于记录近期反驳度；回神没有具体会话时传 None，只按默认上限判断。
 pub(crate) fn review_reply(
     primary_system: &str,
     history: &[(String, String)],
     user_content: &str,
     images: &[String],
     draft: &str,
+    scope: Option<Scope>,
 ) -> Outcome {
-    let reviewer = reviewer_system_prompt();
+    let reviewer = reviewer_system_prompt(scope);
     if reviewer.trim().is_empty() {
         warn!("self_review: 审阅提示词为空，放行原草稿");
         return Outcome::Reply(draft.to_string());
@@ -127,15 +201,19 @@ pub(crate) fn review_reply(
         ChatMessage::text("system", reviewer),
         ChatMessage::user_with_images(material, images),
     ];
-    let raw = match crate::ai::analyze_messages(crate::ai::ModelTier::Main, messages, "self_review") {
+    let raw = match crate::ai::analyze_messages_json(
+        crate::ai::ModelTier::Main,
+        messages,
+        "self_review",
+    ) {
         Ok(raw) => raw,
         Err(error) => {
             warn!(%error, "self_review: 审阅调用失败，放行原草稿");
             return Outcome::Reply(draft.to_string());
         }
     };
-    let verdict = match parse_verdict(&raw) {
-        Some(verdict) => verdict,
+    let mut judgement = match parse_verdict(&raw) {
+        Some(judgement) => judgement,
         None => {
             warn!(
                 preview = %crate::util::truncate_chars(&raw, 120),
@@ -144,10 +222,28 @@ pub(crate) fn review_reply(
             return Outcome::Reply(draft.to_string());
         }
     };
+    let limit = rebuttal::limit_for(scope);
+    if judgement.assessment.rebuttal > limit
+        && !matches!(judgement.verdict, Verdict::Silent)
+    {
+        judgement.verdict = Verdict::Revise {
+            feedback: format!(
+                "这条草稿的反驳度是 {}/3，超过当前允许上限 {}/3。不要跟对方顶牛：先把对方的话接住，真有不同意见也只轻轻点出最关键的一处，或者先不反驳。",
+                judgement.assessment.rebuttal, limit
+            ),
+        };
+    }
+    debug!(
+        rebuttal = judgement.assessment.rebuttal,
+        limit,
+        sentences = judgement.assessment.sentences.len(),
+        "self_review: 反驳度评估完成"
+    );
 
-    match verdict {
+    match judgement.verdict {
         Verdict::Pass => {
             debug!("self_review: 草稿通过");
+            remember(scope, &judgement.assessment);
             Outcome::Reply(draft.to_string())
         }
         Verdict::Silent => {
@@ -156,14 +252,18 @@ pub(crate) fn review_reply(
         }
         Verdict::Revise { feedback } => {
             debug!(feedback = %feedback, "self_review: 草稿需要修改");
-            revise(
+            let outcome = revise(
                 primary_system,
                 history,
                 user_content,
                 images,
                 draft,
                 &feedback,
-            )
+            );
+            if matches!(&outcome, Outcome::Reply(_)) {
+                remember(scope, &judgement.assessment);
+            }
+            outcome
         }
     }
 }
@@ -217,15 +317,19 @@ fn revise(
 mod tests {
     use super::*;
 
+    fn verdict_of(raw: &str) -> Option<Verdict> {
+        parse_verdict(raw).map(|judgement| judgement.verdict)
+    }
+
     #[test]
     fn parses_pass_and_revise_and_silent() {
-        assert_eq!(parse_verdict(r#"{"verdict":"pass"}"#), Some(Verdict::Pass));
+        assert_eq!(verdict_of(r#"{"verdict":"pass"}"#), Some(Verdict::Pass));
         assert_eq!(
-            parse_verdict(r#"{"verdict":"silent","reason":"不该接"}"#),
+            verdict_of(r#"{"verdict":"silent","reason":"不该接"}"#),
             Some(Verdict::Silent)
         );
         assert_eq!(
-            parse_verdict(
+            verdict_of(
                 r#"{"verdict":"revise","reason":"复读了图片描述","feedback":"只回应她问的事"}"#
             ),
             Some(Verdict::Revise {
@@ -237,12 +341,12 @@ mod tests {
     #[test]
     fn revise_falls_back_to_reason_or_default_feedback() {
         assert_eq!(
-            parse_verdict(r#"{"verdict":"revise","reason":"答非所问","feedback":null}"#),
+            verdict_of(r#"{"verdict":"revise","reason":"答非所问","feedback":null}"#),
             Some(Verdict::Revise {
                 feedback: "答非所问".to_string()
             })
         );
-        match parse_verdict(r#"{"verdict":"revise"}"#) {
+        match verdict_of(r#"{"verdict":"revise"}"#) {
             Some(Verdict::Revise { feedback }) => assert!(!feedback.is_empty()),
             other => panic!("应得到带兜底意见的 revise，实际 {other:?}"),
         }
@@ -250,12 +354,38 @@ mod tests {
 
     #[test]
     fn rejects_unknown_or_malformed_verdict() {
-        assert_eq!(parse_verdict("not json"), None);
-        assert_eq!(parse_verdict(r#"{"verdict":"rewrite"}"#), None);
+        assert_eq!(parse_verdict("not json").map(|j| j.verdict), None);
+        assert_eq!(parse_verdict(r#"{"verdict":"rewrite"}"#).map(|j| j.verdict), None);
         assert_eq!(
-            parse_verdict(r#"{"verdict":"PASS","reason":"自然"}"#),
+            verdict_of(r#"{"verdict":"PASS","reason":"自然"}"#),
             Some(Verdict::Pass)
         );
+    }
+
+    #[test]
+    fn parses_rebuttal_and_sentence_emotions() {
+        let raw = r#"{"verdict":"pass","reason":"还行","feedback":"","rebuttal":1,"sentences":[
+            {"text":"你错了","emotion":"annoyed","intensity":2,"rebuttal":2},
+            {"text":"但是也行","emotion":"neutral","intensity":1,"rebuttal":1}
+        ]}"#;
+        let judgement = parse_verdict(raw).expect("应当解析成功");
+        assert_eq!(judgement.verdict, Verdict::Pass);
+        assert_eq!(judgement.assessment.rebuttal, 2, "整条反驳度不应低于最强一句");
+        assert_eq!(judgement.assessment.sentences.len(), 2);
+        assert_eq!(judgement.assessment.sentences[0].emotion, "annoyed");
+        assert_eq!(judgement.assessment.sentences[0].intensity, 2);
+        assert_eq!(judgement.assessment.sentences[0].rebuttal, 2);
+        assert_eq!(judgement.assessment.sentences[1].rebuttal, 1);
+    }
+
+    #[test]
+    fn clamps_emotion_scores_and_fills_empty_emotion() {
+        let raw = r#"{"verdict":"revise","reason":"太冲","feedback":"收一点","rebuttal":9,"sentences":[{"text":"滚","emotion":"","intensity":7,"rebuttal":4}]}"#;
+        let judgement = parse_verdict(raw).expect("应当解析成功");
+        assert_eq!(judgement.assessment.rebuttal, 3);
+        assert_eq!(judgement.assessment.sentences[0].emotion, "neutral");
+        assert_eq!(judgement.assessment.sentences[0].intensity, 3);
+        assert_eq!(judgement.assessment.sentences[0].rebuttal, 3);
     }
 
     #[test]

@@ -81,6 +81,7 @@ pub(crate) fn run_tool_loop(
             tools: Some(tools.to_vec()),
             tool_choice: Some(serde_json::json!("auto")),
             thinking: Some(serde_json::json!({"type": "disabled"})),
+            response_format: None,
         };
 
         let body = match chat_completion(&req) {
