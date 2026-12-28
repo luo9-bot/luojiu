@@ -125,7 +125,6 @@ pub(crate) fn schedule_reminder_tick() {
 /// 周期维护的实际内容，运行在后台线程上
 fn run_periodic_maintenance() {
     let now = util::now_secs();
-    debug!("periodic: starting check cycle");
 
     // 真实世界网络巡视在独立受管线程中执行，不阻塞主循环和本轮维护。
     crate::logging::spawn(crate::world::tick);

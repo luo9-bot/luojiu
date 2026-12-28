@@ -130,13 +130,6 @@ pub(crate) fn update(battery: &mut SocialBattery) {
             "social_battery: burned out"
         );
     }
-
-    debug!(
-        level = battery.level,
-        burned_out = battery.is_burned_out,
-        passive = battery.is_passive_mode,
-        "social_battery: updated"
-    );
 }
 
 /// 记录一次主动回复（消耗电量）
@@ -148,11 +141,6 @@ pub(crate) fn record_active_reply(battery: &mut SocialBattery) {
     battery.level = (battery.level - drain).max(0.0);
     battery.is_passive_mode = false;
     battery.active_minutes += 1;
-
-    debug!(
-        level = battery.level,
-        drain, "social_battery: active reply recorded"
-    );
 }
 
 /// 记录被动参与（听消息但不回复，消耗极少）

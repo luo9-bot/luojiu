@@ -440,7 +440,6 @@ pub(crate) fn init() {
         // 从配置中获取维度
         let cfg_dim = 2048; // doubao-embedding-vision 默认维度
         *guard = Some(VectorStore::new(cfg_dim));
-        debug!("vector_store: initialized new store, dim={}", cfg_dim);
         return;
     }
 

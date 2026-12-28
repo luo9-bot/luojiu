@@ -107,23 +107,12 @@ pub(crate) fn run() {
     LAST_PRUNE_DAY.store(today, Ordering::Relaxed);
 
     let report = prune(&crate::config::logs_dir(), retention_days, now);
-    if retention_days == 0 {
-        debug!(
-            scanned = report.scanned,
-            "log_prune: retention_days = 0，保留全部日志"
-        );
-    } else if report.removed > 0 {
+    if retention_days > 0 && report.removed > 0 {
         info!(
             scanned = report.scanned,
             removed = report.removed,
             retention_days,
             "log_prune: 已删除过期滚动日志"
-        );
-    } else {
-        debug!(
-            scanned = report.scanned,
-            retention_days,
-            "log_prune: 无需清理"
         );
     }
 }

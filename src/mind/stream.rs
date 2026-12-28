@@ -112,9 +112,7 @@ pub(crate) fn push(event: StreamEvent) {
     let path = day_file(event.time);
     if let Err(error) = util::append_json(&path, &event) {
         warn!(%error, "stream: 事件写入失败");
-        return;
     }
-    debug!(kind = ?event.kind, "stream: 事件已写入");
 }
 
 // ── 读取 ────────────────────────────────────────────────────────

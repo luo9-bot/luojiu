@@ -274,7 +274,8 @@ fn read_more(
             return Ok(false);
         }
         if started.elapsed() > REQUEST_DEADLINE {
-            return Err("读取请求超时".to_string());
+            // 空闲连接超时视为没有请求，不当作异常记日志
+            return Ok(false);
         }
         match stream.read(&mut chunk) {
             Ok(0) => {

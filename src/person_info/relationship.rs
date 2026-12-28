@@ -5,7 +5,6 @@
 //! 共享记忆和inside jokes。
 
 use serde::{Deserialize, Serialize};
-use tracing::debug;
 
 /// 关系类型
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -231,19 +230,6 @@ pub(crate) fn record_interaction(user_id: u64) {
     rel.relationship_type = compute_relationship_type(&rel);
 
     rel.updated_at = now;
-
-    debug!(
-        user_id,
-        trust = rel.trust,
-        intimacy = rel.intimacy,
-        rapport = rel.rapport,
-        reciprocity = rel.reciprocity,
-        tension = rel.tension,
-        annoyance = rel.annoyance,
-        interactions = rel.interaction_count,
-        rel_type = ?rel.relationship_type,
-        "relationship: updated"
-    );
 
     save_relationship(&rel);
 }

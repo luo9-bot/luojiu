@@ -100,8 +100,6 @@ pub(crate) fn process_expired_batches() {
         return;
     }
 
-    info!(count = ready.len(), "batch: processing coalesced batches");
-
     // 按对话流聚合：同一个群的所有消息一起进入表达决策
     let (group_msgs, private_batches) = split_by_stream(ready);
 

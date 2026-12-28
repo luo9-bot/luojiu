@@ -8,12 +8,12 @@
 //!
 //! 所以这里只做两件事：
 //!
-//! 1. 构建一份插件自己的 Dispatch（文件 + stdout 两层），用
+//! 1. 构建一份插件自己的 Dispatch（文件层 + 宿主统一日志转发层），用
 //!    tracing::dispatcher::set_default 装到**本线程**；
 //! 2. spawn / spawn_named 在每个插件线程的入口装同一份订阅。
 //!
-//! 宿主的订阅照常工作（它的控制台/内存日志不受影响），插件日志照常落
-//! data/plugin_ai_chat/logs/ai_chat.log.YYYY-MM-DD，插件 WebUI 的「运行日志」读的就是它。
+//! 插件日志照常落 data/plugin_ai_chat/logs/ai_chat.log.YYYY-MM-DD（插件 WebUI 的「运行日志」读的就是它），
+//! 同时经转发层交给宿主并入统一日志（控制台、WebUI、宿主日志文件），不再自己重复写 stdout。
 //!
 //! 代价是明确的：**没经过 spawn 包装的线程**（例如某个库自己起的线程）不会写进
 //! 插件日志文件，它的日志回落到宿主订阅——不丢，只是不在这里。新增线程请一律走 spawn。
@@ -84,7 +84,7 @@ fn dispatch() -> &'static Dispatch {
     DISPATCH.get_or_init(build)
 }
 
-/// 文件 + stdout 两层订阅；格式、级别与历史版本保持一致
+/// 文件 + 宿主统一日志转发两层订阅；文件格式保留供管理台读取
 fn build() -> Dispatch {
     use time::macros::format_description;
 
@@ -109,23 +109,21 @@ fn build() -> Dispatch {
     let env_filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new(format!("plugin_ai_chat={effective_level},warn")));
 
-    // 使用东八区（北京时间）格式: 2026-05-03 14:30:45
+    // 文件层保留东八区（北京时间）历史格式供管理台日志页解析；控制台由宿主统一日志输出
     let timer = fmt::time::LocalTime::new(format_description!(
         "[year]-[month]-[day] [hour]:[minute]:[second]"
     ));
 
     // target 必须保留：没有它一行 "memory: 写入失败" 看不出是哪个模块报的，
-    // WebUI 的「问题来源」也只能凭空猜。文件与控制台用同一套格式。
+    // 管理台的「问题来源」也只能凭空猜。
     let file_layer = fmt::layer()
         .with_writer(file_writer)
         .with_ansi(false)
-        .with_timer(timer.clone());
-    let stdout_layer = fmt::layer().with_ansi(false).with_timer(timer);
+        .with_timer(timer);
 
     tracing_subscriber::registry()
         .with(env_filter)
         .with(file_layer)
-        .with(stdout_layer)
         .with(crate::log_forward::ForwardLayer)
         .into()
 }

@@ -78,7 +78,6 @@ impl PromptManager {
                         .unwrap_or("")
                         .to_string();
                     if let Ok(content) = std::fs::read_to_string(&path) {
-                        debug!(name = %name, bytes = content.len(), "prompt: loaded");
                         templates.insert(name, content);
                     }
                 }

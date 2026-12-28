@@ -44,7 +44,6 @@ pub(crate) fn record_reply(
         archive_reply_id,
     });
     save_store(&s);
-    debug!(group_id, target_user, "reply_effect: recorded");
 }
 
 pub(crate) fn observe_message(group_id: u64, user_id: u64, message: &str) {

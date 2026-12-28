@@ -20,7 +20,6 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tracing::debug;
 
 use crate::config;
 use crate::mind::recall::{STOPWORDS, topic_overlap};
@@ -483,7 +482,6 @@ pub(crate) fn observe_message(group_id: u64, user_id: u64, text: &str, ts: u64) 
         observe_event(state, &ctx, user_id, text, ts);
         state.updated_at = util::now_secs();
     });
-    debug!(group_id, user_id, "social: observed");
 }
 
 /// 周期维护：全表衰减 + 线程生命周期 + 落盘（check_periodic 对活跃群逐群调用）

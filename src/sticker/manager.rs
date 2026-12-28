@@ -445,7 +445,6 @@ pub(crate) fn init_ne_stickers() {
     }
 
     if pending.is_empty() {
-        debug!(skipped, "ne_sticker: all skipped, nothing to do");
         return;
     }
 
