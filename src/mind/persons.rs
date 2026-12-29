@@ -34,7 +34,7 @@ pub(crate) struct PersonSeed {
 }
 
 /// 她对一个人的完整档案
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PersonFile {
     #[serde(default)]
     pub display_name: String,
@@ -171,12 +171,11 @@ fn load_seeds() -> HashMap<String, PersonSeed> {
     SEEDS.load()
 }
 
-/// 读取档案；不存在时用种子初始化
+/// 读取档案；不存在或损坏时用种子初始化
 pub(crate) fn get(uid: u64) -> PersonFile {
-    if let Ok(content) = fs::read_to_string(person_path(uid))
-        && let Ok(file) = serde_json::from_str::<PersonFile>(&content)
-    {
-        return file;
+    let loaded: PersonFile = crate::util::load_at(&person_path(uid), "persons");
+    if loaded != PersonFile::default() {
+        return loaded;
     }
     let seed = load_seeds().get(&uid.to_string()).cloned();
     let mut file = PersonFile {

@@ -321,17 +321,22 @@ pub(crate) fn sync_due_to_wake(now: u64) {
 }
 
 fn retain_finished_goals(store: &mut WishStore) {
-    let finished: Vec<usize> = store
-        .goals
-        .iter()
-        .enumerate()
-        .filter(|(_, g)| !g.status.is_active())
-        .map(|(i, _)| i)
-        .collect();
-    let overflow = finished.len().saturating_sub(MAX_FINISHED_GOALS);
-    for index in finished.into_iter().take(overflow) {
-        store.goals.remove(index);
+    let finished = store.goals.iter().filter(|g| !g.status.is_active()).count();
+    let mut overflow = finished.saturating_sub(MAX_FINISHED_GOALS);
+    if overflow == 0 {
+        return;
     }
+    // 一次遍历淘汰最旧的已完成项：边删边用原下标 remove 会让后续下标前移，可能误删活跃目标
+    store.goals.retain(|g| {
+        if g.status.is_active() {
+            return true;
+        }
+        if overflow > 0 {
+            overflow -= 1;
+            return false;
+        }
+        true
+    });
 }
 
 // ── 想法 ────────────────────────────────────────────────────────
@@ -538,6 +543,55 @@ mod tests {
         assert!(line.contains("期限还有3天"));
         let with_id = goal_line(&goal, true);
         assert!(with_id.contains("#3"));
+    }
+
+    #[test]
+    fn finished_goal_retention_keeps_active_goals_and_newest_finished() {
+        let make = |id: u64, status: GoalStatus| WishGoal {
+            id,
+            text: format!("目标{id}"),
+            parent_id: None,
+            priority: 5,
+            progress: 0,
+            deadline_secs: None,
+            status,
+            source: WishSource::Reflection,
+            created_at: id,
+            updated_at: id,
+            last_notified_at: None,
+        };
+        let mut store = WishStore::default();
+        store.goals.push(make(0, GoalStatus::Active));
+        for id in 1..=12 {
+            let status = if id % 2 == 0 {
+                GoalStatus::Achieved
+            } else {
+                GoalStatus::Given
+            };
+            store.goals.push(make(id, status));
+            if id == 6 {
+                store.goals.push(make(50, GoalStatus::Active));
+            }
+        }
+        store.goals.push(make(99, GoalStatus::Active));
+
+        retain_finished_goals(&mut store);
+
+        let ids: Vec<u64> = store.goals.iter().map(|g| g.id).collect();
+        let active: Vec<u64> = store
+            .goals
+            .iter()
+            .filter(|g| g.status.is_active())
+            .map(|g| g.id)
+            .collect();
+        assert_eq!(active, vec![0, 50, 99], "活跃目标一个都不能被误删");
+        let finished: Vec<u64> = ids
+            .iter()
+            .copied()
+            .filter(|id| !matches!(id, 0 | 50 | 99))
+            .collect();
+        assert_eq!(finished, (3..=12).collect::<Vec<_>>(), "只保留最新的 10 个已完成目标");
+        assert_eq!(store.goals.len(), 3 + MAX_FINISHED_GOALS);
     }
 
     #[test]

@@ -161,24 +161,6 @@ struct Store {
 
 // ── 纯函数：分类 / 计数 / 渲染 ─────────────────────────────────
 
-/// 去掉 CQ 码，避免 `[CQ:face,id=1]` 之类干扰收尾判定
-fn strip_cq(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("[CQ:") {
-        out.push_str(&rest[..start]);
-        match rest[start..].find(']') {
-            Some(end) => rest = &rest[start + end + 1..],
-            None => {
-                rest = "";
-                break;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 /// 她说出口的这一句是什么形状
 ///
 /// 分段（`|^|` / 换行）取首段判开场、末段判收尾：她可以一段附和、另一段反问，
@@ -187,7 +169,8 @@ pub(crate) fn shape(reply: &str) -> Shape {
     let segments: Vec<String> = reply
         .split("|^|")
         .flat_map(|part| part.split('\n'))
-        .map(strip_cq)
+        // 去掉 CQ 码，避免 `[CQ:face,id=1]` 之类干扰收尾判定
+        .map(util::strip_cq_codes)
         .map(|part| part.trim().to_string())
         .filter(|part| !part.is_empty())
         .collect();
@@ -311,14 +294,15 @@ fn trim(state: &mut Store) {
 pub(crate) fn observe(scope: Scope, reply: &str) {
     let shape = shape(reply);
     let now = util::now_secs();
-    let mut state = STORE.load();
-    let habit = state.habits.entry(scope.key()).or_default();
-    if !apply(habit, shape, now) {
-        // 计数没动就不落盘：绝大多数回复都不改变连击
-        return;
-    }
-    trim(&mut state);
-    STORE.store(&state);
+    STORE.update_if(|state| {
+        let habit = state.habits.entry(scope.key()).or_default();
+        if !apply(habit, shape, now) {
+            // 计数没动就不落盘：绝大多数回复都不改变连击
+            return None;
+        }
+        trim(state);
+        Some(())
+    });
 }
 
 /// 渲染"你刚才说话的样子"，供 voice 注入（不到阈值时 None）

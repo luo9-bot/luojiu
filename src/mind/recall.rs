@@ -14,7 +14,7 @@
 
 use crate::mind::stream::{self, StreamKind};
 use crate::util;
-use crate::util::MutexExt;
+use crate::util::{CachedJson, MutexExt};
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -24,7 +24,6 @@ use std::sync::{Mutex, OnceLock};
 const RECALL_COOLDOWN_SECS: u64 = 24 * 3600;
 const MAX_RECALLS_PER_TURN: usize = 3;
 static RECENT_RECALLS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
-static COMPLETED_RECALLS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
 
 fn completed_path() -> PathBuf {
     crate::config::data_dir()
@@ -32,15 +31,9 @@ fn completed_path() -> PathBuf {
         .join("recall_status.json")
 }
 
-fn completed_store() -> &'static Mutex<HashMap<String, u64>> {
-    COMPLETED_RECALLS.get_or_init(|| {
-        let loaded = std::fs::read_to_string(completed_path())
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
-        Mutex::new(loaded)
-    })
-}
+/// 已处理联想：读写都走 `util::json` 的缓存与原子落盘
+static COMPLETED: CachedJson<HashMap<String, u64>> =
+    CachedJson::new(completed_path, "recall_status");
 
 pub(crate) fn recall_id(user_id: u64, group_id: u64, content: &str) -> String {
     let mut hasher = Sha1::new();
@@ -55,16 +48,11 @@ pub(crate) fn recall_id(user_id: u64, group_id: u64, content: &str) -> String {
 }
 
 pub(crate) fn is_completed(id: &str) -> bool {
-    completed_store()
-        .lock_recover()
-        .contains_key(id)
+    COMPLETED.load().contains_key(id)
 }
 
 pub(crate) fn completed_at(id: &str) -> Option<u64> {
-    completed_store()
-        .lock_recover()
-        .get(id)
-        .copied()
+    COMPLETED.load().get(id).copied()
 }
 
 /// 只有表达轮次正常完成后，才把本轮联想标记为已处理。
@@ -73,23 +61,11 @@ pub(crate) fn complete_turn(ids: &[String]) {
         return;
     }
     let now = util::now_secs();
-    let mut store = completed_store()
-        .lock_recover();
-    let mut updated = store.clone();
-    for id in ids {
-        updated.entry(id.clone()).or_insert(now);
-    }
-    let bytes = match serde_json::to_vec(&updated) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            tracing::warn!(%error, "recall: completion serialization failed");
-            return;
+    COMPLETED.update(|store| {
+        for id in ids {
+            store.entry(id.clone()).or_insert(now);
         }
-    };
-    match crate::util::atomic_write(completed_path(), bytes) {
-        Ok(()) => *store = updated,
-        Err(error) => tracing::warn!(%error, "recall: completion could not be saved"),
-    }
+    });
 }
 
 /// 表达轮次失败时释放内存冷却，让同一联想可以在下次重试。

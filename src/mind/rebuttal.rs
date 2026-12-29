@@ -114,11 +114,11 @@ fn trim(state: &mut Store) {
 /// 回复通过审阅后调用：记下这条草稿的反驳度与最强一句的情绪摘要
 pub(crate) fn observe(scope: Scope, assessment: &Assessment) {
     let now = util::now_secs();
-    let mut state = STORE.load();
-    let entry = state.entries.entry(scope.key()).or_default();
-    apply(entry, assessment, now);
-    trim(&mut state);
-    STORE.store(&state);
+    STORE.update(|state| {
+        let entry = state.entries.entry(scope.key()).or_default();
+        apply(entry, assessment, now);
+        trim(state);
+    });
 }
 
 /// 当前允许的反驳度上限：近期连续顶回去时收紧到 STRICT_LIMIT

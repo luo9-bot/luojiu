@@ -41,12 +41,16 @@ pub(crate) fn store_path() -> std::path::PathBuf {
     crate::config::data_dir().join("reply_effects.json")
 }
 
-pub(crate) fn load_store() -> EffectStore {
-    STORE.load()
+/// 原子读改写并落盘：回复效果记录不能整份覆盖别的线程刚写入的条目
+pub(crate) fn update_store<R>(change: impl FnOnce(&mut EffectStore) -> R) -> R {
+    STORE.update(change)
 }
 
-pub(crate) fn save_store(store: &EffectStore) {
-    STORE.store(store);
+/// 原子读改写，只有返回 `Some` 时才落盘（观察消息的高频路径用）
+pub(crate) fn update_store_if<R>(
+    change: impl FnOnce(&mut EffectStore) -> Option<R>,
+) -> Option<R> {
+    STORE.update_if(change)
 }
 
 pub(crate) const OBSERVATION_WINDOW: u64 = 600;

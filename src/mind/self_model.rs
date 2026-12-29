@@ -171,9 +171,9 @@ fn beliefs_path() -> std::path::PathBuf {
     config::data_dir().join("self").join("beliefs.json")
 }
 
-/// 自我认识：路径固定，读写都走 `util::json` 的唯一实现
-static BELIEFS: crate::util::JsonFile =
-    crate::util::JsonFile::new(beliefs_path, "self_model_beliefs");
+/// 自我认识：路径固定，读写都走 `util::json` 的缓存与原子落盘
+static BELIEFS: crate::util::CachedJson<Vec<Belief>> =
+    crate::util::CachedJson::new(beliefs_path, "self_model_beliefs");
 
 /// 全部自我认识（旧在前）
 pub(crate) fn beliefs() -> Vec<Belief> {
@@ -182,9 +182,7 @@ pub(crate) fn beliefs() -> Vec<Belief> {
 
 /// 追加一条自我认识
 pub(crate) fn add_belief(belief: Belief) {
-    let mut all = beliefs();
-    all.push(belief);
-    BELIEFS.save(&all);
+    BELIEFS.update(|all| all.push(belief));
 }
 
 /// 最近的自我认识（供人格编译，最多 2 条）

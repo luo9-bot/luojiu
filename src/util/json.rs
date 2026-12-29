@@ -148,6 +148,24 @@ impl<T: Clone + Default + Serialize + DeserializeOwned> CachedJson<T> {
         result
     }
 
+    /// 读改写，只有 `change` 返回 `Some` 时才落盘
+    ///
+    /// `None` 表示这次调用没有改变状态：内存保持原样、不触发磁盘写。
+    /// 给每条消息都会调用、但绝大多数调用不改状态的高频路径用。
+    pub(crate) fn update_if<R>(
+        &self,
+        change: impl FnOnce(&mut T) -> Option<R>,
+    ) -> Option<R> {
+        let (result, snapshot) = {
+            let mut guard = self.cell().lock_recover();
+            let state = guard.get_or_insert_with(|| load_or_default(&(self.path)(), self.label));
+            let result = change(state)?;
+            (result, state.clone())
+        };
+        persist(&(self.path)(), self.label, &snapshot);
+        Some(result)
+    }
+
     /// 只改内存、不落盘
     ///
     /// 给"每条消息都改、攒到周期节拍才写盘"的状态用（未读数、操作日志）：
@@ -211,6 +229,22 @@ mod tests {
             State::default(),
             "坏文件按空处理，而不是 panic"
         );
+
+        assert_eq!(
+            CACHED.update_if(|state| {
+                state.count += 1;
+                Some(state.count)
+            }),
+            Some(3),
+            "update_if 返回 Some 时应当落盘"
+        );
+        assert_eq!(CACHED.load().count, 3);
+        assert_eq!(
+            CACHED.update_if(|_| None::<()>),
+            None,
+            "None 表示没有变化，不落盘"
+        );
+        assert_eq!(CACHED.load().count, 3);
 
         let _ = std::fs::remove_dir_all(DIR.get().expect("临时目录已建立"));
     }
