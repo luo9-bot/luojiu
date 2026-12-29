@@ -186,6 +186,27 @@ style.textContent = `
   .btn-ghost { background: transparent; color: var(--text-2); }
   .btn-ghost:hover { background: var(--primary-subtle); color: var(--primary); }
   .btn-sm { padding: 4px 10px; font-size: 12px; }
+  .btn-xs { padding: 3px 8px; font-size: 11px; }
+
+  /* ── 共享玻璃控件：输入框 / 下拉框全站统一 ── */
+  .glass-input, .glass-select {
+    padding: 8px 12px;
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 13px;
+    outline: none;
+    transition: var(--transition-fast);
+  }
+  .glass-input:focus, .glass-select:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px var(--primary-glow);
+  }
+  .glass-input::placeholder { color: var(--text-3); }
+  .glass-select option { background: var(--surface-solid); color: var(--text); }
+  .glass-input:disabled, .glass-select:disabled { opacity: 0.55; cursor: not-allowed; }
+  .mono { font-family: var(--font-mono); }
 
   .input {
     padding: 7px 12px; border-radius: var(--radius-sm);

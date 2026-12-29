@@ -375,7 +375,6 @@ onMounted(() => { load(); window.addEventListener('refresh-all', load) })
 .card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .card-header h3 { font-size: 15px; font-weight: 600; }
 .card-hint { font-size: 11px; color: var(--text-3); }
-.glass-select { padding: 7px 11px; border-radius: var(--radius-xs); border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12px; outline: none; }
 .donut-layout { display: flex; align-items: center; justify-content: center; gap: 26px; flex-wrap: wrap; min-height: 190px; }
 .donut-wrap { width: 180px; height: 180px; filter: drop-shadow(0 0 18px rgba(245, 166, 35, 0.08)); }
 .donut-arc { transition: stroke-dasharray 0.8s cubic-bezier(0.22, 1, 0.36, 1), stroke-dashoffset 0.8s cubic-bezier(0.22, 1, 0.36, 1); }

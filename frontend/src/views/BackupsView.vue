@@ -159,7 +159,6 @@ onMounted(() => {
 .card-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
 .card-header h3 { font-size: 15px; font-weight: 600; }
 .header-actions { display: flex; gap: 8px; align-items: center; }
-.glass-select { padding: 6px 10px; border-radius: var(--radius-xs); border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12px; outline: none; }
 .hint { font-size: 12px; color: var(--text-3); margin-bottom: 10px; }
 .error { font-size: 12px; color: var(--danger); margin-bottom: 10px; }
 .notice { font-size: 12px; color: var(--primary); margin-bottom: 10px; }
@@ -170,7 +169,6 @@ onMounted(() => {
 .btn-primary { background: var(--primary); color: white; }
 .btn-ghost { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
 .btn-sm { padding: 4px 10px; font-size: 12px; }
-.btn-xs { padding: 3px 8px; font-size: 11px; }
 .empty { text-align: center; padding: 24px; color: var(--text-3); }
 .card-list { display: flex; flex-direction: column; gap: 2px; }
 .list-item { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: var(--radius-xs); }

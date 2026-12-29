@@ -94,12 +94,10 @@ onMounted(() => { load(); window.addEventListener('refresh-all', load) })
 .card-header h3 { font-size: 15px; font-weight: 600; }
 .header-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .sep { color: var(--text-3); font-size: 12px; }
-.glass-input, .glass-select { padding: 6px 10px; border-radius: var(--radius-xs); border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12px; outline: none; }
 .btn { padding: 8px 14px; border: none; border-radius: var(--radius-xs); font-size: 13px; font-weight: 500; cursor: pointer; }
 .btn-primary { background: var(--primary); color: white; }
 .btn-ghost { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
 .btn-sm { padding: 4px 10px; font-size: 12px; }
-.btn-xs { padding: 3px 8px; font-size: 11px; }
 .empty { text-align: center; padding: 32px; color: var(--text-3); }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }

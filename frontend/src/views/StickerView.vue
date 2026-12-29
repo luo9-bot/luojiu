@@ -72,7 +72,6 @@ onMounted(() => { load(); window.addEventListener('refresh-all', load) })
 .card-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
 .card-header h3 { font-size: 15px; font-weight: 600; }
 .header-actions { display: flex; gap: 8px; }
-.glass-input { padding: 8px 12px; border-radius: var(--radius-xs); border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 13px; outline: none; }
 .badge { font-size: 10px; font-weight: 500; padding: 2px 8px; border-radius: 20px; background: var(--primary-glow); color: var(--primary); }
 .stat-value { font-size: 28px; font-weight: 700; }
 .stat-label { font-size: 13px; color: var(--text-2); }
@@ -80,7 +79,6 @@ onMounted(() => { load(); window.addEventListener('refresh-all', load) })
 .btn { padding: 8px 14px; border: none; border-radius: var(--radius-xs); font-size: 13px; font-weight: 500; cursor: pointer; }
 .btn-ghost { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
 .btn-sm { padding: 4px 10px; font-size: 12px; }
-.btn-xs { padding: 3px 8px; font-size: 11px; }
 .empty { text-align: center; padding: 32px; color: var(--text-3); }
 .sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; }
 .sticker-card { padding: 8px; border-radius: var(--radius-sm); background: var(--surface-hover); transition: var(--transition); }

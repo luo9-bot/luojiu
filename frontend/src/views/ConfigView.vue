@@ -497,8 +497,7 @@ onMounted(() => { load(); window.addEventListener('refresh-all', load) })
 .edit-fields { display: flex; flex-direction: column; gap: 12px; }
 .edit-field { display: flex; flex-direction: column; gap: 4px; }
 .edit-field label { font-size: 12px; font-weight: 600; color: var(--text-2); }
-.glass-input, .glass-select { padding: 8px 12px; border-radius: var(--radius-xs); border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 13px; outline: none; width: 100%; }
-.glass-input:focus, .glass-select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-glow); }
+.edit-field .glass-input, .edit-field .glass-select { width: 100%; }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
 
 .config-error-banner {
