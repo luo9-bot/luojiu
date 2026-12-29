@@ -43,9 +43,26 @@ pub(crate) fn store_path() -> std::path::PathBuf {
     crate::config::data_dir().join("stickers.json")
 }
 
+/// 原子读改写并落盘：并发注册/计数/封禁不会互相覆盖
+pub(crate) fn update_store<R>(change: impl FnOnce(&mut StickerStore) -> R) -> R {
+    STORE.update(change)
+}
+
 /// 添加条目与落盘是同一步：读改写在一次锁内完成，并发注册不会互相覆盖
-pub(crate) fn add_entry_and_save(entry: StickerEntry) {
-    STORE.update(|store| store.stickers.push(entry));
+///
+/// 同 hash 已存在时不覆盖并返回 false。
+pub(crate) fn add_entry_and_save(entry: StickerEntry) -> bool {
+    STORE.update(|store| {
+        if store
+            .stickers
+            .iter()
+            .any(|existing| existing.hash == entry.hash)
+        {
+            return false;
+        }
+        store.stickers.push(entry);
+        true
+    })
 }
 
 pub(crate) fn sticker_dir() -> std::path::PathBuf {
@@ -75,6 +92,3 @@ pub(crate) fn update_vlm_description(hash: &str, description: &str) {
     });
 }
 
-pub(crate) fn save_store(store: &StickerStore) {
-    STORE.store(store);
-}

@@ -11,6 +11,7 @@
 use super::http::{Method, Response};
 use tracing::warn;
 
+use super::query::{percent_decode, query_param};
 use super::{err, ok};
 
 /// 默认每页条数
@@ -94,36 +95,6 @@ pub(crate) fn handle_reminders(
     }
 }
 
-/// 取查询参数（不处理 `+`，前端用 `encodeURIComponent` 编码）
-fn query_param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
-    let query = url.split_once('?')?.1;
-    query.split('&').find_map(|pair| {
-        let (name, value) = pair.split_once('=')?;
-        (name == key).then_some(value)
-    })
-}
-
-/// 百分号解码：中文搜索词在 URL 里是 `%E5%90%83...`
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%'
-            && index + 2 < bytes.len()
-            && let Ok(hex) = std::str::from_utf8(&bytes[index + 1..index + 3])
-            && let Ok(byte) = u8::from_str_radix(hex, 16)
-        {
-            out.push(byte);
-            index += 3;
-            continue;
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,16 +119,5 @@ mod tests {
     fn non_numeric_id_is_a_client_error() {
         let response = handle_reminders(&Method::Delete, &["abc"], "/api/reminders/abc");
         assert_eq!(response.status_code().0, 400);
-    }
-
-    #[test]
-    fn query_params_and_utf8_search_are_decoded() {
-        let url = "/api/reminders?kind=fired&offset=40&limit=20&q=%E5%90%83%E8%8D%AF";
-        assert_eq!(query_param(url, "kind"), Some("fired"));
-        assert_eq!(query_param(url, "offset"), Some("40"));
-        assert_eq!(query_param(url, "missing"), None);
-        assert_eq!(percent_decode("%E5%90%83%E8%8D%AF"), "吃药");
-        // 非法转义原样保留，不 panic
-        assert_eq!(percent_decode("100%"), "100%");
     }
 }

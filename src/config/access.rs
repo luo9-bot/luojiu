@@ -228,6 +228,27 @@ mod tests {
         assert_eq!(yaml, yaml_again, "配置往返不是恒等");
     }
 
+    /// 代码内建默认值必须与模板一致（占位字段除外），防止缺省配置行为漂移。
+    #[test]
+    fn builtin_defaults_match_template_except_placeholders() {
+        let mut builtin = serde_json::to_value(Config::default()).expect("默认配置可序列化");
+        let mut template = serde_json::to_value(reference_config()).expect("模板可序列化");
+        for key in ["api_key", "self_qq", "admin_qq"] {
+            builtin
+                .as_object_mut()
+                .expect("默认配置是对象")
+                .remove(key);
+            template
+                .as_object_mut()
+                .expect("模板是对象")
+                .remove(key);
+        }
+        assert_eq!(
+            builtin, template,
+            "Config::default() 与 config.example.yaml 默认值漂移"
+        );
+    }
+
     /// **三处同步规则的第三条**：`ConfigView.vue` 的 `sections` 里每个
     /// 字段路径都必须真的存在于配置结构体中。
     ///

@@ -30,17 +30,17 @@ pub(crate) fn handle_sticker() -> Response<std::io::Cursor<Vec<u8>>> {
 
 /// 切换表情包封禁状态
 pub(crate) fn handle_sticker_toggle(hash: &str) -> Response<std::io::Cursor<Vec<u8>>> {
-    let mut store = crate::sticker::store::load_store();
-    let banned = store
-        .stickers
-        .iter_mut()
-        .find(|e| e.hash == hash)
-        .map(|entry| {
-            entry.is_banned = !entry.is_banned;
-            entry.is_banned
-        });
+    let banned = crate::sticker::store::update_store(|store| {
+        store
+            .stickers
+            .iter_mut()
+            .find(|e| e.hash == hash)
+            .map(|entry| {
+                entry.is_banned = !entry.is_banned;
+                entry.is_banned
+            })
+    });
     if let Some(is_banned) = banned {
-        crate::sticker::store::save_store(&store);
         return ok(serde_json::json!({"ok": true, "is_banned": is_banned}));
     }
     err(404, "sticker not found")
@@ -116,4 +116,3 @@ pub(crate) fn handle_sticker_image(hash: &str) -> Response<std::io::Cursor<Vec<u
 
     err(404, "image not found")
 }
-

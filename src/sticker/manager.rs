@@ -61,10 +61,12 @@ pub(crate) fn register_sticker(image_bytes: &[u8], format: &str) -> Option<Strin
         last_used_at: now,
     };
 
-    info!(hash = %hash[..16.min(hash.len())], description = %description, "sticker: registered");
-
     // 原子性添加到存储（防止并发竞态）
-    add_entry_and_save(entry);
+    if !add_entry_and_save(entry) {
+        debug!(hash = %hash[..16.min(hash.len())], "sticker: concurrent duplicate registration");
+        return None;
+    }
+    info!(hash = %hash[..16.min(hash.len())], description = %description, "sticker: registered");
     Some(hash)
 }
 
@@ -240,12 +242,13 @@ pub(crate) fn select_sticker_vlm(
 
 /// 更新表情包使用次数
 pub(crate) fn update_usage(hash: &str) {
-    let mut store = load_store();
-    if let Some(entry) = store.stickers.iter_mut().find(|e| e.hash == hash) {
-        entry.query_count += 1;
-        entry.last_used_at = crate::util::now_secs();
-        save_store(&store);
-    }
+    let now = crate::util::now_secs();
+    update_store(|store| {
+        if let Some(entry) = store.stickers.iter_mut().find(|e| e.hash == hash) {
+            entry.query_count += 1;
+            entry.last_used_at = now;
+        }
+    });
 }
 
 /// 获取表情包统计
@@ -262,24 +265,23 @@ pub(crate) fn get_stats() -> (usize, usize) {
 
 /// 维护：清理无效条目
 pub(crate) fn maintenance() {
-    let mut store = load_store();
     let data_dir = crate::config::data_dir();
-    let before = store.stickers.len();
-
-    store.stickers.retain(|e| {
-        let full_path = data_dir.join(&e.path);
-        if e.is_registered && !full_path.exists() {
-            warn!(hash = %e.hash[..16.min(e.hash.len())], "sticker: file missing, removing");
-            false
-        } else {
-            true
-        }
+    let removed = update_store(|store| {
+        let before = store.stickers.len();
+        store.stickers.retain(|e| {
+            let full_path = data_dir.join(&e.path);
+            if e.is_registered && !full_path.exists() {
+                warn!(hash = %e.hash[..16.min(e.hash.len())], "sticker: file missing, removing");
+                false
+            } else {
+                true
+            }
+        });
+        before - store.stickers.len()
     });
 
-    let removed = before - store.stickers.len();
     if removed > 0 {
         info!(removed, "sticker: maintenance cleaned");
-        save_store(&store);
     }
 }
 
@@ -394,8 +396,11 @@ pub(crate) fn register_builtin_sticker(image_bytes: &[u8], format: &str) -> Opti
         last_used_at: now,
     };
 
+    if !add_entry_and_save(entry) {
+        debug!(hash = %hash[..16.min(hash.len())], "builtin: concurrent duplicate registration");
+        return None;
+    }
     info!(hash = %hash[..16.min(hash.len())], description = %description, "builtin: registered");
-    add_entry_and_save(entry);
     Some(hash)
 }
 
@@ -594,7 +599,10 @@ fn register_sticker_from_path(
         last_used_at: now,
     };
 
-    add_entry_and_save(entry);
+    if !add_entry_and_save(entry) {
+        debug!(hash = %hash[..16.min(hash.len())], "steal_emoji: concurrent duplicate registration");
+        return None;
+    }
     info!(hash = %hash[..16.min(hash.len())], "steal_emoji: registered");
     Some(hash)
 }
@@ -604,58 +612,61 @@ fn register_sticker_from_path(
 /// 当注册的非内置表情包超过 max_reg_num 时，
 /// 按使用次数升序 + 最后使用时间升序排序，淘汰超额的条目。
 pub(crate) fn do_replace_eviction(max_reg_num: usize) -> usize {
-    let mut store = load_store();
     let data_dir = crate::config::data_dir();
-
-    let non_builtin_count = store.stickers.iter().filter(|e| !e.is_builtin).count();
-    if non_builtin_count <= max_reg_num {
-        return 0;
-    }
-
-    let excess = non_builtin_count - max_reg_num;
-
-    // 收集非内置表情索引，按 (query_count, last_used_at) 升序排序
-    let mut candidates: Vec<usize> = store
-        .stickers
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| !e.is_builtin)
-        .map(|(i, _)| i)
-        .collect();
-
-    candidates.sort_by(|&a, &b| {
-        let entry_a = &store.stickers[a];
-        let entry_b = &store.stickers[b];
-        entry_a
-            .query_count
-            .cmp(&entry_b.query_count)
-            .then(entry_a.last_used_at.cmp(&entry_b.last_used_at))
-    });
-
-    // 收集待移除的哈希
-    let to_remove: std::collections::HashSet<String> = candidates
-        .iter()
-        .take(excess)
-        .map(|&i| store.stickers[i].hash.clone())
-        .collect();
-
-    let mut evicted = 0;
-    store.stickers.retain(|e| {
-        if to_remove.contains(&e.hash) {
-            let full_path = data_dir.join(&e.path);
-            if full_path.exists() {
-                std::fs::remove_file(&full_path).ok();
-            }
-            evicted += 1;
-            false
-        } else {
-            true
+    let (evicted, removed_paths) = update_store(|store| {
+        let non_builtin_count = store.stickers.iter().filter(|e| !e.is_builtin).count();
+        if non_builtin_count <= max_reg_num {
+            return (0, Vec::new());
         }
+
+        let excess = non_builtin_count - max_reg_num;
+
+        // 收集非内置表情索引，按 (query_count, last_used_at) 升序排序
+        let mut candidates: Vec<usize> = store
+            .stickers
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| !e.is_builtin)
+            .map(|(i, _)| i)
+            .collect();
+
+        candidates.sort_by(|&a, &b| {
+            let entry_a = &store.stickers[a];
+            let entry_b = &store.stickers[b];
+            entry_a
+                .query_count
+                .cmp(&entry_b.query_count)
+                .then(entry_a.last_used_at.cmp(&entry_b.last_used_at))
+        });
+
+        // 收集待移除的哈希
+        let to_remove: std::collections::HashSet<String> = candidates
+            .iter()
+            .take(excess)
+            .map(|&i| store.stickers[i].hash.clone())
+            .collect();
+
+        let mut removed_paths = Vec::new();
+        let mut evicted = 0;
+        store.stickers.retain(|e| {
+            if to_remove.contains(&e.hash) {
+                removed_paths.push(data_dir.join(&e.path));
+                evicted += 1;
+                false
+            } else {
+                true
+            }
+        });
+        (evicted, removed_paths)
     });
 
+    for path in removed_paths {
+        if path.exists() {
+            std::fs::remove_file(&path).ok();
+        }
+    }
     if evicted > 0 {
         info!(evicted, max_reg_num, "do_replace: eviction completed");
-        save_store(&store);
     }
     evicted
 }

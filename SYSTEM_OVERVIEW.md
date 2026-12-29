@@ -3,7 +3,7 @@
 ## 项目概况
 
 - **语言**：Rust
-- **模块数量**：42 个顶层模块（`src/lib.rs` 的 `mod` 声明；不含 `#[cfg(test)]` 的 `tests` 与两个 feature stub）
+- **模块数量**：47 个顶层模块（`src/lib.rs` 的 `mod` 声明；不含 `#[cfg(test)]` 的 `tests` 与两个 feature stub）
 - **功能定位**：QQ 聊天机器人插件，具备 AI 对话、记忆系统、向量检索、防注入、情绪系统等功能
 
 ---
@@ -89,7 +89,7 @@
 | `voice_habits.rs` | 说话形状的自我观察：连着用问句收尾（把话头推回去）、连着附和开场、或连着像客服写说明（列步骤 / 「建议你」「首先」 / 编号列表）时，把"你刚才又这样了"作为体验递给下一轮；不到阈值不出现，30 分钟过期，不改写内容、不参与门控 |
 | `rebuttal.rs` | 反驳度限制：`self_review` 用 JSON Output 返回整条与每句的反驳度（0.0~1.0 浮点）和情绪强度；最近 5 条里 2 条以上高反驳时 30 分钟内把上限从 0.65 收紧到 0.35，并把"最近几句有点爱顶回去"作为体验注入下一轮；不参与门控 |
 
-#### 5.4 社会世界模型 (`mind/social.rs`，v3 · L4)
+#### 5.4 社会世界模型 (`mind/social/`，v3 · L4)
 
 《灵魂架构 v3》新增第四命题：**社会性**——她在群里生活，不是处理消息。
 群聊是一个持续的社会环境，本模块为她维护一份"群里的势"的社会感知：
@@ -101,7 +101,7 @@
 | PairBond | 同线程相邻一问一答 +0.05、共同出现 +0.01——"土豆和小王很熟（他们常一来一往）" |
 | 未回应提问 | 疑问句（含 X 不 X 正反问）在线程里挂起，有人接则消解——"有人在等" |
 | 被忽略感 | 她开口后没人接、没人叫她 → 连续计数，成为她的感官"你刚说的话没人接" |
-| SpeakScore 门控 | 开口势 = 话题相关 + 注意力 + 有人在等 + 亲密度 + 线程正热 − 疲惫 − 社交风险 − 连续发言；< 0.30 不唤醒（批次照常入流，她"这轮没注意到"≠"没发生"） |
+| SpeakScore 门控 | 开口势 = 话题相关 + 注意力 + 有人在等 + 亲密度 + 线程正热 − 疲惫 − 社交风险 − 连续发言；< 0.18 不唤醒（`humanity.speak_gate` 可调，批次照常入流，她"这轮没注意到"≠"没发生"） |
 
 **架构纪律**：世界模型是感知层不是决策层——零 LLM、纯本地计算、微秒级；
 observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减与落盘。
@@ -264,6 +264,6 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 
 ## 文件统计
 
-- Rust 源文件：210（`src/**/*.rs` 的口径，含 `src/config/structs/` 与 `src/db/` 的 `state_json.rs`、`emotion.rs`、`quota.rs`、`shadow.rs`、`audit.rs`、`snapshot.rs`，以及 `src/util/jsonl.rs`、`src/util/ingest.rs`、`src/recall.rs`、`src/mute.rs`、`src/anti_injection/scan.rs`、`src/notice/tests.rs`、`src/request/tests.rs`、`src/schedule/store/tests.rs`、`src/conversation/perception/tests.rs`、`src/vision/tests.rs`、`src/world/share.rs`、`src/prompt/manager/tests.rs`、`src/prompt/manager/merge_tests.rs`、`src/voice/tests.rs`、`src/speech/tests.rs`、`src/conversation/handler/tests.rs` 与 `src/anti_injection/patterns/tables/` 的三个表文件）
+- Rust 源文件：214（`src/**/*.rs` 的口径，含 `src/config/structs/` 与 `src/db/` 的 `state_json.rs`、`emotion.rs`、`quota.rs`、`shadow.rs`、`audit.rs`、`snapshot.rs`，以及 `src/util/jsonl.rs`、`src/util/ingest.rs`、`src/recall.rs`、`src/mute.rs`、`src/anti_injection/scan.rs`、`src/notice/tests.rs`、`src/request/tests.rs`、`src/schedule/store/tests.rs`、`src/conversation/perception/tests.rs`、`src/vision/tests.rs`、`src/world/share.rs`、`src/prompt/manager/tests.rs`、`src/prompt/manager/merge_tests.rs`、`src/voice/tests.rs`、`src/speech/tests.rs`、`src/conversation/handler/tests.rs`、`src/config/structs/tests.rs`、`src/admin/query.rs`、`src/voice/guard.rs` 与 `src/anti_injection/patterns/tables/` 的三个表文件）
 - 配置结构体字段：200+
 - 数据持久化文件：JSON 格式，存储在 `data_dir()`

@@ -61,8 +61,19 @@ fn pending_map() -> &'static Mutex<HashMap<u64, PendingState>> {
     PENDING.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// 她开始处理这个群的一批消息：清空处理期新消息计数
-pub(crate) fn begin(group_id: u64) {
+/// 处理期状态守卫：作用域结束（含提前 return）自动清掉本轮计数
+pub(crate) struct PendingGuard {
+    group_id: u64,
+}
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        pending_map().lock_recover().remove(&self.group_id);
+    }
+}
+
+/// 她开始处理这个群的一批消息：清空处理期新消息计数，并返回收尾守卫
+pub(crate) fn begin_guard(group_id: u64) -> PendingGuard {
     pending_map().lock_recover().insert(
         group_id,
         PendingState {
@@ -70,6 +81,7 @@ pub(crate) fn begin(group_id: u64) {
             new_messages: 0,
         },
     );
+    PendingGuard { group_id }
 }
 
 /// 她处理期间这个群又有一条消息到达（主线程调用）
@@ -87,11 +99,6 @@ pub(crate) fn arrivals(group_id: u64) -> u32 {
         .get(&group_id)
         .map(|state| state.new_messages)
         .unwrap_or(0)
-}
-
-/// 她收尾（无论发没发）：清掉处理期状态
-pub(crate) fn end(group_id: u64) {
-    pending_map().lock_recover().remove(&group_id);
 }
 
 /// 发送前的最终决策：要不要把到嘴边的话咽回去

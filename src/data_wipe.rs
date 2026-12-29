@@ -60,9 +60,7 @@ pub(crate) fn pending_path(data: &Path) -> PathBuf {
 pub(crate) fn request_pending(data: &Path, keep_stickers: bool, now: u64) -> Result<PendingWipe, String> {
     fs::create_dir_all(data).map_err(|error| format!("创建数据目录失败: {error}"))?;
     let pending = PendingWipe { keep_stickers, requested_at: now };
-    let json = serde_json::to_string_pretty(&pending)
-        .map_err(|error| format!("序列化清理标记失败: {error}"))?;
-    crate::util::atomic_write(pending_path(data), json)
+    crate::util::try_save_at(&pending_path(data), "data_wipe_pending", &pending)
         .map_err(|error| format!("写入清理标记失败: {error}"))?;
     Ok(pending)
 }
@@ -147,9 +145,7 @@ fn wipe_data_dir(data: &Path, pending: &PendingWipe, now: u64) -> Result<Archive
         moved,
         failed,
     };
-    let manifest = serde_json::to_string_pretty(&record)
-        .map_err(|error| format!("序列化操作记录失败: {error}"))?;
-    crate::util::atomic_write(dest.join(MANIFEST_FILE), manifest)
+    crate::util::try_save_at(&dest.join(MANIFEST_FILE), "data_wipe_manifest", &record)
         .map_err(|error| format!("写入操作记录失败: {error}"))?;
     Ok(record)
 }

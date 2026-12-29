@@ -165,7 +165,7 @@ impl Default for StyleConfig {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub(crate) struct Messages {
     #[serde(default)]
     pub start: StartStopMsg,
@@ -175,6 +175,23 @@ pub(crate) struct Messages {
     pub forget: ForgetMsg,
     #[serde(default)]
     pub restart: StartStopMsg,
+}
+
+impl Default for Messages {
+    fn default() -> Self {
+        Self {
+            start: StartStopMsg::default(),
+            stop: StartStopMsg {
+                success: "对话已停止。".into(),
+                redo: "对话未开启，无需停止。".into(),
+            },
+            forget: ForgetMsg::default(),
+            restart: StartStopMsg {
+                success: "对话已重启。".into(),
+                redo: "没有找到对话记录。".into(),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -225,10 +242,6 @@ pub(crate) struct LogConfig {
     pub retention_days: u32,
 }
 
-fn default_log_retention_days() -> u32 {
-    14
-}
-
 impl Default for LogConfig {
     fn default() -> Self {
         Self {
@@ -248,14 +261,6 @@ pub(crate) struct AdminConfig {
     pub bind: String,
     #[serde(default = "default_admin_port")]
     pub port: u16,
-}
-
-fn default_admin_bind() -> String {
-    "0.0.0.0".to_string()
-}
-
-fn default_admin_port() -> u16 {
-    17000
 }
 
 impl Default for AdminConfig {

@@ -10,6 +10,7 @@ mod knowledge_api;
 mod memory_api;
 mod mind_api;
 mod prompts_api;
+mod query;
 mod sticker_api;
 mod log_api;
 mod reminder_api;

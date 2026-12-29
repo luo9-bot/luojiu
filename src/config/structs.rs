@@ -210,7 +210,7 @@ pub(crate) struct ConversationConfig {
     pub max_typing_delay_ms: u64,
     #[serde(default = "default_reply_follow_up_secs")]
     pub reply_follow_up_secs: u64,
-    /// 是否允许括号内的动作/表情描述，如"（笑了笑）"，默认 true
+    /// 是否允许括号内的动作/表情描述，如"（笑了笑）"，默认 false
     #[serde(default = "default_action_descriptions")]
     pub action_descriptions: bool,
     /// 对同一用户的回复冷却时间 (秒)，防止连续回复刷屏，默认 15
@@ -381,14 +381,6 @@ impl Default for WorldConfig {
     }
 }
 
-fn default_world_poll_interval() -> u64 {
-    60
-}
-
-fn default_world_watch_glance_secs() -> u64 {
-    600
-}
-
 /// 提醒配置
 ///
 /// 提醒是用户的委托，不是她的行为：关掉等于这个命令不存在
@@ -443,10 +435,6 @@ pub(crate) struct NoticeConfig {
     /// 关于她自己的事（被禁言、被踢出群）不看这个开关。
     #[serde(default = "default_true")]
     pub ambient_events: bool,
-}
-
-fn default_poke_back_cooldown() -> u64 {
-    30
 }
 
 impl Default for NoticeConfig {
@@ -604,16 +592,6 @@ impl Default for AttentionDriftConfig {
     }
 }
 
-fn default_drift_level() -> String {
-    "active".into()
-}
-fn default_anchor_policy() -> String {
-    "balanced".into()
-}
-fn default_reaction_style() -> String {
-    "natural".into()
-}
-
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub(crate) struct HumanityConfig {
     // 社交电量
@@ -753,15 +731,6 @@ impl Default for CognitiveBiasesConfig {
     }
 }
 
-// ── 默认值 ──────────────────────────────────────────────────────
-
-pub(super) fn default_prompts() -> String {
-    "default.txt".into()
-}
-pub(super) fn default_bot_name() -> String {
-    "洛玖".into()
-}
-
 /// 表情包配置
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub(crate) struct StickerConfig {
@@ -786,17 +755,4 @@ impl Default for StickerConfig {
     }
 }
 #[cfg(test)]
-mod fast_model_tests {
-    use super::Config;
-
-    #[test]
-    fn blank_fast_model_falls_back_to_main_model() {
-        let mut cfg = Config {
-            fast_model: "  ".into(),
-            ..Config::default()
-        };
-        assert_eq!(cfg.fast_model_name(), cfg.model);
-        cfg.fast_model = " small ".into();
-        assert_eq!(cfg.fast_model_name(), "small");
-    }
-}
+mod tests;

@@ -38,6 +38,15 @@ fn mark_silence(group_id: u64) {
         .insert(group_id, Instant::now());
 }
 
+/// 沉默/旁听时按被动参与扣社交电量
+fn record_passive_battery() {
+    if config::get().humanity.social_battery_enabled {
+        let mut battery = crate::social_battery::load();
+        crate::social_battery::record_passive_participation(&mut battery);
+        crate::social_battery::save(&battery);
+    }
+}
+
 
 // ── 私聊 ────────────────────────────────────────────────────────
 
@@ -290,32 +299,39 @@ fn renumber_group_images(text: &str, next_index: &mut usize) -> String {
     out
 }
 
+/// 把一条原始批次转成她读得懂的群发言（消息段转写、图片全局编号、@ 原始目标）
+fn utterance_from_batch(
+    group_id: u64,
+    batch: &GroupBatch,
+    next_image: &mut usize,
+) -> GroupUtterance {
+    let perceived = perceive_batch_message(
+        group_id,
+        batch.user_id,
+        &batch.taken.messages,
+        &batch.taken.entry_ids,
+    );
+    GroupUtterance {
+        user_id: batch.user_id,
+        // perceive_batch_message 已把 CQ 富文本归一、把 @ 还原成人名
+        text: renumber_group_images(&perceived.text, next_image),
+        message_ids: batch.taken.message_ids.clone(),
+        images: perceived.images,
+        // @ 的判定必须走原始文本，归一化后 parse 不出 `[CQ:at,qq=…]`
+        at_targets: crate::conversation::turn::at_targets(&batch.taken.messages),
+        // 用真实到达时刻排序：工作记忆时间戳只有秒级精度，
+        // 同一秒内两个人的话谁先谁后会退化成哈希顺序
+        ts: batch.first_arrival(),
+        ts_ms: batch.sort_key_ms(),
+    }
+}
+
 /// 把一批原始消息转成她读得懂的群发言（消息段转写、@ 还原、真实到达时刻）
 fn group_utterances(group_id: u64, user_msgs: &[GroupBatch]) -> Vec<GroupUtterance> {
     let mut next_image = 0usize;
     user_msgs
         .iter()
-        .map(|batch| {
-            let perceived = perceive_batch_message(
-                group_id,
-                batch.user_id,
-                &batch.taken.messages,
-                &batch.taken.entry_ids,
-            );
-            GroupUtterance {
-                user_id: batch.user_id,
-                // perceive_batch_message 已把 CQ 富文本归一、把 @ 还原成人名
-                text: renumber_group_images(&perceived.text, &mut next_image),
-                message_ids: batch.taken.message_ids.clone(),
-                images: perceived.images,
-                // @ 的判定必须走原始文本，归一化后 parse 不出 `[CQ:at,qq=…]`
-                at_targets: crate::conversation::turn::at_targets(&batch.taken.messages),
-                // 用真实到达时刻排序：工作记忆时间戳只有秒级精度，
-                // 同一秒内两个人的话谁先谁后会退化成哈希顺序
-                ts: batch.first_arrival(),
-                ts_ms: batch.sort_key_ms(),
-            }
-        })
+        .map(|batch| utterance_from_batch(group_id, batch, &mut next_image))
         .collect()
 }
 
@@ -349,21 +365,14 @@ pub(crate) fn process_group_batch(group_id: u64, user_msgs: &[GroupBatch]) {
     for batch in user_msgs {
         let user_id = &batch.user_id;
         let messages = &batch.taken.messages;
-        let timestamps = &batch.taken.entry_ids;
         let level = crate::crisis::evaluate_and_update(*user_id, messages);
         if level.is_crisis() {
             warn!(user_id = *user_id, group_id, level = ?level, "crisis: 群聊危机信号，强制回应");
-            let perceived = perceive_batch_message(group_id, *user_id, messages, timestamps);
-            crisis_utterances.push(GroupUtterance {
-                user_id: *user_id,
-                text: renumber_group_images(&perceived.text, &mut crisis_next_image),
-                message_ids: batch.taken.message_ids.clone(),
-                images: perceived.images,
-                // @ 必须从原始文本取：perceive 已把 CQ 码还原成人名
-                at_targets: crate::conversation::turn::at_targets(messages),
-                ts: batch.first_arrival(),
-                ts_ms: batch.sort_key_ms(),
-            });
+            crisis_utterances.push(utterance_from_batch(
+                group_id,
+                batch,
+                &mut crisis_next_image,
+            ));
         }
     }
 
@@ -505,7 +514,7 @@ fn speak_and_deliver_group(
     let primary = focus.primary;
 
     // 概率式中断记账：从这里到开口，期间新到的消息都可能让话题变掉
-    crate::conversation::interruption::begin(group_id);
+    let _interruption = crate::conversation::interruption::begin_guard(group_id);
 
     // ── 感知入流（含夜间标记）+ 夜间门控：她真的睡了 ──
     if observe_group_utterances(group_id, utterances, crisis) {
@@ -516,11 +525,7 @@ fn speak_and_deliver_group(
     if !force_reply && focus.is_solely_for_others() {
         debug!(group_id, "voice: 群友明确在互相说话，她继续旁听");
         mark_silence(group_id);
-        if cfg.humanity.social_battery_enabled {
-            let mut battery = crate::social_battery::load();
-            crate::social_battery::record_passive_participation(&mut battery);
-            crate::social_battery::save(&battery);
-        }
+        record_passive_battery();
         return;
     }
 
@@ -529,9 +534,9 @@ fn speak_and_deliver_group(
     // 被 @、被叫名字（`focus.is_called()`）与危机一样直接叫醒她：这类
     // 消息必须由她自己决定说什么或不说，不能由一个分数替她拒绝。
     //
-    // 实测标定：被拦样本最高分 0.2948，而门限是 0.30——裕度几乎为零。
+    // 实测标定：旧门限 0.30 距被拦样本最高分 0.2948 只差 0.005——裕度几乎为零。
     // 分数被"刚说过话"的两个惩罚项主导，导致密集群里越是聊得热闹越
-    // 说不上话。现在被点名加成进入评分，门限下调到只挡真正的噪声。
+    // 说不上话。现在被点名加成进入评分，默认门限下调到 0.18（humanity.speak_gate 可调），只挡真正的噪声。
     if !force_reply && !focus.is_called() {
         let utterance_refs: Vec<(u64, &str)> = utterances
             .iter()
@@ -560,11 +565,7 @@ fn speak_and_deliver_group(
         );
         if breakdown.total < gate {
             mark_silence(group_id);
-            if cfg.humanity.social_battery_enabled {
-                let mut battery = crate::social_battery::load();
-                crate::social_battery::record_passive_participation(&mut battery);
-                crate::social_battery::save(&battery);
-            }
+            record_passive_battery();
             return;
         }
     }
@@ -597,16 +598,11 @@ fn speak_and_deliver_group(
 
     // 注意力模型（以主要发言人计）
     if primary > 0 && cfg.humanity.attention_enabled {
-        let joined: String = utterances
-            .iter()
-            .map(|u| u.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
         let mut attn = crate::conversation::attention::load_attention();
-        if !attn.focused_topic.is_empty() && !joined.contains(&attn.focused_topic) {
-            crate::conversation::attention::interrupt_flow(&mut attn, &joined);
+        if !attn.focused_topic.is_empty() && !joined_text.contains(&attn.focused_topic) {
+            crate::conversation::attention::interrupt_flow(&mut attn, &joined_text);
         } else if attn.focused_topic.is_empty() {
-            attn.focused_topic = joined.clone();
+            attn.focused_topic = joined_text.clone();
         }
         crate::conversation::attention::update_attention(&mut attn, primary);
         crate::conversation::attention::save_attention(&attn);
@@ -630,11 +626,7 @@ fn speak_and_deliver_group(
                 crate::mind::recall::release_turn(&recall_ids);
                 debug!(group_id, "voice: interrupted before speaking");
                 mark_silence(group_id);
-                if cfg.humanity.social_battery_enabled {
-                    let mut battery = crate::social_battery::load();
-                    crate::social_battery::record_passive_participation(&mut battery);
-                    crate::social_battery::save(&battery);
-                }
+                record_passive_battery();
             } else {
                 crate::mind::recall::complete_turn(&recall_ids);
                 // 她说的话成为她的经历
@@ -673,14 +665,9 @@ fn speak_and_deliver_group(
             // 群聊沉默不逐次入流（会淹没她的经历），只做冷却与电量记账
             debug!(group_id, "voice: group silent");
             mark_silence(group_id);
-            if cfg.humanity.social_battery_enabled {
-                let mut battery = crate::social_battery::load();
-                crate::social_battery::record_passive_participation(&mut battery);
-                crate::social_battery::save(&battery);
-            }
+            record_passive_battery();
         }
     }
-    crate::conversation::interruption::end(group_id);
 }
 
 /// 群聊回复落地：发送 + 簿记

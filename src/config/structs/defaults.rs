@@ -191,16 +191,16 @@ pub(super) fn default_embedding_model() -> String {
     "doubao-embedding-vision-251215".into()
 }
 pub(super) fn default_msg_ok() -> String {
-    "好的".into()
+    "对话已开启，你可以开始聊天了。".into()
 }
 pub(super) fn default_msg_already() -> String {
-    "已经开启啦".into()
+    "对话已开启，无需重复操作。".into()
 }
 pub(super) fn default_forget_success() -> String {
-    "已遗忘对话记录".into()
+    "已遗忘对话记录。".into()
 }
 pub(super) fn default_forget_fail() -> String {
-    "没有找到对话记录".into()
+    "没有找到对话记录。".into()
 }
 pub(super) fn default_sensitive_action() -> String {
     "block".into()
@@ -292,4 +292,37 @@ pub(super) fn default_speech_timeout() -> u64 {
 }
 pub(super) fn default_speech_max_audio_bytes() -> usize {
     20 * 1024 * 1024
+}
+pub(super) fn default_world_poll_interval() -> u64 {
+    60
+}
+pub(super) fn default_world_watch_glance_secs() -> u64 {
+    600
+}
+pub(super) fn default_poke_back_cooldown() -> u64 {
+    30
+}
+pub(super) fn default_drift_level() -> String {
+    "active".into()
+}
+pub(super) fn default_anchor_policy() -> String {
+    "balanced".into()
+}
+pub(super) fn default_reaction_style() -> String {
+    "natural".into()
+}
+pub(super) fn default_prompts() -> String {
+    "default.txt".into()
+}
+pub(super) fn default_bot_name() -> String {
+    "洛玖".into()
+}
+pub(super) fn default_log_retention_days() -> u32 {
+    14
+}
+pub(super) fn default_admin_bind() -> String {
+    "0.0.0.0".into()
+}
+pub(super) fn default_admin_port() -> u16 {
+    17000
 }

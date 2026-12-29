@@ -10,13 +10,13 @@
 //!
 //! 行尾：LF（与本仓库 `src/` 一致）。
 
-use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use super::http::{Method, Response};
 
+use super::query::query_param;
 use super::{err, ok};
 use crate::log_files::is_log_file_name;
 
@@ -58,10 +58,9 @@ pub(crate) fn handle_logs(method: &Method, url: &str) -> Response<std::io::Curso
         return err(405, "method not allowed");
     }
 
-    let params = parse_query(url);
     let dir = crate::config::logs_dir();
     let files = list_files(&dir);
-    let requested = params.get("file").map(String::as_str);
+    let requested = query_param(url, "file");
     let path = match resolve_file(&dir, requested, &files) {
         Ok(path) => path,
         Err(message) => return err(400, &message),
@@ -73,8 +72,7 @@ pub(crate) fn handle_logs(method: &Method, url: &str) -> Response<std::io::Curso
 
     let (entries, has_more) = match path {
         Some(path) => {
-            let lines = params
-                .get("lines")
+            let lines = query_param(url, "lines")
                 .and_then(|raw| raw.parse::<usize>().ok())
                 .unwrap_or(DEFAULT_LINES)
                 .clamp(1, MAX_LINES);
@@ -281,21 +279,6 @@ fn is_module_path(candidate: &str) -> bool {
     segments > 1 || candidate == CRATE_ROOT
 }
 
-// ── 查询串 ─────────────────────────────────────────────────────
-
-/// `/api/logs?file=...&lines=...` → 参数表（值不在这里再做解码：
-/// 文件名是白名单字符集，行数是数字）
-fn parse_query(url: &str) -> HashMap<String, String> {
-    let Some((_, query)) = url.split_once('?') else {
-        return HashMap::new();
-    };
-    query
-        .split('&')
-        .filter_map(|pair| pair.split_once('='))
-        .map(|(key, value)| (key.to_string(), value.to_string()))
-        .collect()
-}
-
 // ── 测试 ───────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -371,16 +354,5 @@ mod tests {
         fs::remove_file(&path).ok();
         assert!(truncated);
         assert_eq!(text, format!("{second}\n"));
-    }
-
-    #[test]
-    fn query_parsing_takes_named_params() {
-        let params = parse_query("/api/logs?file=ai_chat.log.2026-12-05&lines=50");
-        assert_eq!(
-            params.get("file").map(String::as_str),
-            Some("ai_chat.log.2026-12-05")
-        );
-        assert_eq!(params.get("lines").map(String::as_str), Some("50"));
-        assert!(parse_query("/api/logs").is_empty());
     }
 }

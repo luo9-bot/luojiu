@@ -119,6 +119,14 @@ fn append_summary_block(user_content: &mut String, group_id: u64, user_id: u64, 
     user_content.push_str(&format!("# {label}\n{summary}"));
 }
 
+/// 有可选上下文块时按统一格式追加（前面空两行）
+fn append_optional_block(content: &mut String, block: Option<String>) {
+    if let Some(block) = block {
+        content.push_str("\n\n");
+        content.push_str(&block);
+    }
+}
+
 /// 把指代绑定行写进 user 消息，并把对应图片源并进本轮图片列表；
 /// 绑定行会标出该图在这轮内容里的 `[图片N]`，多人多图时不再靠猜。
 fn append_image_context(
@@ -200,14 +208,17 @@ mod tools;
 pub(crate) use tools::take_last_plan;
 use tools::{
     capture_say, catch_up_tool, do_activity_tool, execute_do_activity, execute_plan_tool,
-    execute_tool, finish_tool, parse_say_action, plan_next_tool, plan_tools, say_tool,
-    voice_tools,
+    execute_tool, finish_tool, parse_plan_next, parse_say_action, plan_next_tool, plan_tools,
+    say_tool, voice_tools,
 };
 
 pub(crate) mod digest;
 mod prompt;
 mod asides;
+mod guard;
 mod review;
+
+use guard::guard_voice_reply;
 
 pub(super) use prompt::{PLAN_IN_TOOL_LINES, plan_block};
 use prompt::{
@@ -264,10 +275,7 @@ pub(crate) fn speak_group(
         &identity,
     );
     // 认识的人：在场的人 + 创作者播种的人，她本来就认得
-    if let Some(block) = mind::persons::context_block(&involved) {
-        system.push_str("\n\n");
-        system.push_str(&block);
-    }
+    append_optional_block(&mut system, mind::persons::context_block(&involved));
     if !quote_allowed.is_empty() {
         system.push_str("\n\n");
         system.push_str(QUOTE_HINT);
@@ -290,47 +298,40 @@ pub(crate) fn speak_group(
         primary,
         &format!("你和{}在这群更早聊过的摘要", display_name(primary, group_id)),
     );
-    if let Some(block) = group_history_block(group_id, utterances.len()) {
-        user_content.push_str("\n\n");
-        user_content.push_str(&block);
-    }
+    append_optional_block(
+        &mut user_content,
+        group_history_block(group_id, utterances.len()),
+    );
     // 社会感知：群里的势——几条线在聊、谁和谁熟、有人在等、她刚说过话没有。
     // 感知语气呈现，说不说、接哪条线仍由她自己决定
-    if let Some(block) = mind::social::context_block(group_id) {
-        user_content.push_str("\n\n");
-        user_content.push_str(&block);
-    }
+    append_optional_block(&mut user_content, mind::social::context_block(group_id));
     // 她自己的说话形状：连着用问句收尾、连着附和时，让她自己看见
     // （不到阈值不出现——不是每轮都念一遍的规矩）
-    if let Some(block) =
-        mind::voice_habits::context_block(mind::voice_habits::Scope::Group(group_id))
-    {
-        user_content.push_str("\n\n");
-        user_content.push_str(&block);
-    }
+    append_optional_block(
+        &mut user_content,
+        mind::voice_habits::context_block(mind::voice_habits::Scope::Group(group_id)),
+    );
     // 她最近接话的姿态：连续反驳偏高时把这件事递回给她自己看见
-    if let Some(block) =
-        mind::rebuttal::context_block(mind::voice_habits::Scope::Group(group_id))
-    {
-        user_content.push_str("\n\n");
-        user_content.push_str(&block);
-    }
+    append_optional_block(
+        &mut user_content,
+        mind::rebuttal::context_block(mind::voice_habits::Scope::Group(group_id)),
+    );
     // 风格神经元：从她自己的回复记录学来的统计先验（有训练产物时才出现）
-    if let Some(block) = style_block(group_id, &new_perceptions, primary) {
-        user_content.push_str("\n\n");
-        user_content.push_str(&block);
-    }
+    append_optional_block(
+        &mut user_content,
+        style_block(group_id, &new_perceptions, primary),
+    );
     // 这个群的黑话/梗与说话路子：学过的东西得能想起来
-    if let Some(block) = crate::learner::context_block(group_id, &new_perceptions) {
-        user_content.push_str("\n\n");
-        user_content.push_str(&block);
-    }
+    append_optional_block(
+        &mut user_content,
+        crate::learner::context_block(group_id, &new_perceptions),
+    );
     // 她答应过的事：写进 personal_tasks.json 的承诺必须回到眼前，
     // 否则"我明天提醒你"只落在文件里，下一次对话她根本不记得。
-    if let Some(block) = crate::personal_tasks::context_block(primary, group_id) {
-        user_content.push_str("\n\n");
-        user_content.push_str(&block);
-    }
+    append_optional_block(
+        &mut user_content,
+        crate::personal_tasks::context_block(primary, group_id),
+    );
 
     debug!(group_id, users = ?involved, force_reply, "voice: group thinking");
 
@@ -433,14 +434,8 @@ pub(crate) fn speak_private(
         &identity,
     );
     // 认识的人：创作者播种的名单，她本来就认得对面是谁
-    if let Some(block) = mind::persons::context_block(&involved) {
-        system.push_str("\n\n");
-        system.push_str(&block);
-    }
-    if let Some(extra) = extra_system {
-        system.push_str("\n\n");
-        system.push_str(extra);
-    }
+    append_optional_block(&mut system, mind::persons::context_block(&involved));
+    append_optional_block(&mut system, extra_system.map(str::to_string));
 
     // 她惦记这个人的心事进入感官（读取侧滤壳：这些 reason 落盘且反复回灌 prompt）
     let loops = mind::wake::sanitize_reasons(mind::wake::pending_reasons_for(user_id));
@@ -450,10 +445,7 @@ pub(crate) fn speak_private(
         .filter(|id| *id != 0)
         .collect();
     let mut user_content = stream_user_content(message);
-    if let Some(block) = quote_ids_block(&quote_allowed) {
-        user_content.push_str("\n\n");
-        user_content.push_str(&block);
-    }
+    append_optional_block(&mut user_content, quote_ids_block(&quote_allowed));
     append_knowledge_context(&mut user_content, message, user_id, 0);
     let mut turn_images: Vec<String> = images.to_vec();
     let context_blocks = image_context_blocks(
@@ -478,29 +470,22 @@ pub(crate) fn speak_private(
         );
     }
     // 她答应过对面这个人的事：私聊里一对一，不掺其他人的承诺
-    if let Some(block) = crate::personal_tasks::context_block(user_id, 0) {
-        user_content.push_str("\n\n");
-        user_content.push_str(&block);
-    }
+    append_optional_block(
+        &mut user_content,
+        crate::personal_tasks::context_block(user_id, 0),
+    );
     // 风格神经元：私聊场景的手感先验（有训练产物时才出现）
-    if let Some(block) = style_block(0, message, user_id) {
-        user_content.push_str("\n\n");
-        user_content.push_str(&block);
-    }
+    append_optional_block(&mut user_content, style_block(0, message, user_id));
     // 她自己的说话形状：一对一里最容易一路问下去，也最容易一路附和
-    if let Some(block) =
-        mind::voice_habits::context_block(mind::voice_habits::Scope::Private(user_id))
-    {
-        user_content.push_str("\n\n");
-        user_content.push_str(&block);
-    }
+    append_optional_block(
+        &mut user_content,
+        mind::voice_habits::context_block(mind::voice_habits::Scope::Private(user_id)),
+    );
     // 她最近接话的姿态：连续反驳偏高时把这件事递回给她自己看见
-    if let Some(block) =
-        mind::rebuttal::context_block(mind::voice_habits::Scope::Private(user_id))
-    {
-        user_content.push_str("\n\n");
-        user_content.push_str(&block);
-    }
+    append_optional_block(
+        &mut user_content,
+        mind::rebuttal::context_block(mind::voice_habits::Scope::Private(user_id)),
+    );
 
     debug!(user_id, "voice: private thinking");
 
@@ -651,7 +636,7 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
             "say" => match parse_say_action(args) {
                 Ok((text, reply_to)) => {
                     *captured_action.borrow_mut() = Some(WakeAction::Speak { text, reply_to });
-                    return ToolOutcome::Abort;
+                    ToolOutcome::Abort
                 }
                 Err(reason) => ToolOutcome::Continue(reason),
             },
@@ -660,24 +645,13 @@ pub(crate) fn wake_think(input: &str, allow_speak: bool) -> WakeTurn {
                 *captured_action.borrow_mut() = Some(WakeAction::Silent);
                 ToolOutcome::Abort
             }
-            "plan_next" => {
-                let secs = args
-                    .get("in_secs")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0)
-                    .max(60);
-                let reason = args
-                    .get("reason")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                if reason.is_empty() {
-                    return ToolOutcome::Continue("plan_next 需要 reason。".into());
+            "plan_next" => match parse_plan_next(args) {
+                Ok((secs, reason)) => {
+                    *captured_wake.borrow_mut() = Some((secs, reason));
+                    ToolOutcome::Continue("已记下这个安排。现在收尾：say 或 finish。".into())
                 }
-                *captured_wake.borrow_mut() = Some((secs.min(48 * 3600), reason));
-                ToolOutcome::Continue("已记下这个安排。现在收尾：say 或 finish。".into())
-            }
+                Err(reason) => ToolOutcome::Continue(reason),
+            },
             "catch_up" => {
                 let gid = args.get("group_id").and_then(|v| v.as_u64()).unwrap_or(0);
                 if gid == 0 {
@@ -749,107 +723,6 @@ fn wake_action_from_decision(
         }
         WakeAction::Silent => WakeAction::Silent,
     }
-}
-
-// ── 回复清理与出口守门 ──────────────────────────────────────────
-
-/// 最小化清理：去掉包裹引号和"名字："前缀
-///
-/// 不做任何"人性手术"——她的语气由她自己控制，
-/// 分段、标点、表情都保持原样交给发送端按 |^| 和换行分泡。
-fn clean_voice_reply(reply: &str, bot_name: &str) -> String {
-    let mut text = reply.trim().to_string();
-
-    // 去掉成对包裹的引号（模型偶尔会把整条发言包进引号）
-    for (open, close) in [("“", "”"), ("\"", "\""), ("「", "」")] {
-        if text.starts_with(open) && text.ends_with(close) && text.chars().count() > 2 {
-            text = text[open.len()..text.len() - close.len()]
-                .trim()
-                .to_string();
-        }
-    }
-
-    // 去掉 "洛玖：" / "洛玖:" 式的自我前缀
-    let prefix = format!("{bot_name}：");
-    if let Some(rest) = text.strip_prefix(&prefix) {
-        text = rest.trim().to_string();
-    }
-    let prefix = format!("{bot_name}:");
-    if let Some(rest) = text.strip_prefix(&prefix) {
-        text = rest.trim().to_string();
-    }
-
-    text
-}
-
-/// 出口守门：过滤绝不该成为发言的内容
-///
-/// 逐段剔除两类污染（与发送端一致地按 |^| 和换行分段）：
-/// - 工具调用语法泄漏（finish(reason: ...) 之类被当成文字输出）
-/// - 记忆流转写格式的复读（土豆：[土豆 15:16] “finish”）
-///
-/// 工具泄漏是**整轮污染**：模型一旦把工具调用写进正文，同一轮的
-/// 其它段落也都在同一种错乱状态里（真实案例：`然后呢?你要干嘛|^|say 内容|^|
-/// 那个人机的梗玩过好几轮了`）。此时不能只剔坏段——把剩下的话发出去
-/// 等于把她半句内心独白当成发言。整轮按沉默收场，比发错话更像人。
-///
-/// 转写复读是**分段污染**：只剔掉复读段，同一轮的正常发言保留。
-fn guard_voice_reply(reply: &str, bot_name: &str, tool_names: &[&str]) -> Option<String> {
-    let cleaned = clean_voice_reply(reply, bot_name);
-    if cleaned.is_empty() {
-        return None;
-    }
-
-    let segments: Vec<&str> = cleaned
-        .split("|^|")
-        .flat_map(|s| s.split('\n'))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
-
-    // 逐段检查：一段工具泄漏 ⇒ 整轮不可信（判定与剔除的范围不同）
-    if let Some(leaked) = segments
-        .iter()
-        .find_map(|s| crate::ai::detect_leaked_tool_call(s, tool_names))
-    {
-        warn!(
-            tool = leaked,
-            reply = %cleaned,
-            "voice: blocked leaked tool call, whole turn treated as silence"
-        );
-        return None;
-    }
-
-    let kept: Vec<&str> = segments
-        .into_iter()
-        .filter(|s| {
-            if crate::ai::is_transcribed_echo(s) {
-                warn!(segment = %s, "voice: blocked transcribed echo in reply");
-                false
-            } else {
-                true
-            }
-        })
-        .collect();
-
-    // 用户关掉动作描述后，出口处按同一设置确定性剔除括号旁白
-    let allow_actions = config::get().conversation.action_descriptions;
-    let spoken: Vec<String> = kept
-        .into_iter()
-        .map(|s| {
-            if allow_actions {
-                s.to_string()
-            } else {
-                asides::strip_action_asides(s)
-            }
-        })
-        .filter(|s| !s.is_empty())
-        .collect();
-
-    if spoken.is_empty() {
-        return None;
-    }
-    Some(spoken.join("|^|"))
 }
 
 #[cfg(test)]

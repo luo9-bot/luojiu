@@ -5,7 +5,7 @@
 //! 让主模型重写一次；审阅认为不该说则保持沉默。
 //!
 //! 审阅同时用 JSON Output 给草稿与每一句打反驳度、情绪标签和情绪强度；软件在
-//! 审阅结果之上按近期趋势收紧反驳度上限，连续顶回去时把上限从 2 降到 1。
+//! 审阅结果之上按近期趋势收紧反驳度上限，连续顶回去时把上限从 0.65 收紧到 0.35。
 //!
 //! 审阅本身是质量门槛，不是安全滤壳：防注入与内容安全仍由原有链路独立负责。
 //! 审阅接口不可用或输出无法解析时放行原草稿并留痕，避免额外故障让对话失声。
@@ -295,12 +295,12 @@ fn revise(
         }
     };
     let bot_name = &crate::config::get().bot_name;
-    let cleaned = super::clean_voice_reply(&raw, bot_name);
+    let cleaned = super::guard::clean_voice_reply(&raw, bot_name);
     if is_silence_marker(&cleaned) {
         debug!("self_review: 重写后选择沉默");
         return Outcome::Silent;
     }
-    match super::guard_voice_reply(&cleaned, bot_name, ALL_TOOL_NAMES) {
+    match super::guard::guard_voice_reply(&cleaned, bot_name, ALL_TOOL_NAMES) {
         Some(reply) => Outcome::Reply(reply),
         None => {
             warn!("self_review: 重写结果未通过出口守门，保持沉默");
