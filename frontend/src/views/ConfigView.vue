@@ -26,23 +26,19 @@
     <div v-if="applyNotice" class="apply-notice">{{ applyNotice }}</div>
     <div class="config-layout">
       <div class="config-nav card">
-        <div class="config-search">
-          <input v-model="searchQuery" class="glass-input" placeholder="搜索配置项 / 路径" aria-label="搜索配置项" @keydown.esc="searchQuery = ''" />
-          <button v-if="searchQuery" class="search-clear" type="button" title="清空搜索" @click="searchQuery = ''">×</button>
-        </div>
-        <div class="nav-summary">
-          {{ searchQuery.trim() ? `匹配 ${matchedFieldCount} 项 / 共 ${totalFieldCount} 项` : `共 ${sections.length} 个分区 · ${totalFieldCount} 项配置` }}
-        </div>
-        <div class="nav-section" v-for="sec in visibleSections" :key="sec.id">
-          <div class="nav-item"
-            :class="{ active: activeSection === sec.id }"
-            @click="activeSection = sec.id">
-            <span class="nav-dot" :style="{ background: sec.color }"></span>
-            <span class="nav-label">{{ sec.label }}</span>
-            <span class="nav-count">{{ sectionMatchCount(sec) }}</span>
+        <div class="nav-summary">共 {{ sections.length }} 个分区 · {{ totalFieldCount }} 项配置</div>
+        <div class="nav-group" v-for="group in groupedSections" :key="group.label">
+          <div class="nav-group-label">{{ group.label }}</div>
+          <div class="nav-section" v-for="sec in group.sections" :key="sec.id">
+            <div class="nav-item"
+              :class="{ active: activeSection === sec.id }"
+              @click="activeSection = sec.id">
+              <span class="nav-dot" :style="{ background: sec.color }"></span>
+              <span class="nav-label">{{ sec.label }}</span>
+              <span class="nav-count">{{ sec.fields.length }}</span>
+            </div>
           </div>
         </div>
-        <div v-if="!visibleSections.length" class="nav-empty">没有匹配的配置项</div>
       </div>
 
       <div class="config-content">
@@ -50,16 +46,16 @@
           <div class="card-header">
             <div class="card-title-wrap">
               <h3><span class="sec-dot" :style="{ background: currentSection.color }"></span> {{ currentSection.label }}</h3>
-              <span class="field-count">{{ displayFields.length }} / {{ currentSection.fields.length }} 项</span>
+              <span class="field-count">{{ currentSection.fields.length }} 项</span>
             </div>
             <div class="header-actions">
-              <button v-if="searchQuery.trim()" class="btn btn-ghost btn-sm" @click="searchQuery = ''">清空搜索</button>
               <button class="btn btn-ghost btn-sm" @click="openEdit">编辑</button>
             </div>
           </div>
+          <p class="section-desc">{{ currentSectionDesc }}</p>
           <div class="field-list">
-            <div v-for="f in displayFields" :key="f.key" class="field-item">
-              <div class="field-label" :title="f.key">{{ f.label }}</div>
+            <div v-for="f in currentSection.fields" :key="f.key" class="field-item">
+              <div class="field-label">{{ f.label }}</div>
               <div class="field-value">
                 <template v-if="f.type === 'bool'">
                   <span class="toggle-dot" :class="{ on: getVal(f) }"></span>
@@ -79,7 +75,6 @@
                 </template>
               </div>
             </div>
-            <div v-if="!displayFields.length" class="empty">当前分区没有匹配「{{ searchQuery.trim() }}」的配置项</div>
           </div>
         </div>
         <div class="card" v-else>
@@ -103,10 +98,7 @@
         <div v-if="editError" class="modal-error">{{ editError }}</div>
         <div class="edit-fields">
           <div v-for="f in currentSection.fields" :key="f.key" class="edit-field">
-            <label>
-              <span>{{ f.label }}</span>
-              <span class="field-key">{{ f.key }}</span>
-            </label>
+            <label>{{ f.label }}</label>
             <input v-if="f.type === 'string' || f.type === 'number' || f.type === 'text'"
                    :type="f.type === 'number' ? 'number' : 'text'"
                    v-model="editForm[f.key]" class="glass-input" />
@@ -135,7 +127,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { api, setToken } from '../api.js'
 
 const config = ref(null)
@@ -149,7 +141,6 @@ const editForm = reactive({})
 const editError = ref('')
 const editBusy = ref(false)
 const editSnapshot = ref('')
-const searchQuery = ref('')
 
 const sections = [
   { id: 'general', label: '基础配置', color: 'var(--info)',
@@ -389,56 +380,49 @@ const sections = [
   },
 ]
 
+// 按用户理解配置的分组展示导航，不要求记住字段路径
+const navGroups = [
+  { label: '基础与连接', ids: ['general', 'ai', 'admin'] },
+  { label: '对话与表达', ids: ['conversation', 'style', 'messages'] },
+  { label: '记忆与人格', ids: ['memory', 'emotion', 'humanity', 'proactive'] },
+  { label: '能力扩展', ids: ['vision', 'speech', 'search', 'world', 'reminder', 'embedding', 'sticker', 'quota'] },
+  { label: '安全与运行', ids: ['anti_injection', 'notice', 'log'] },
+]
+
+const sectionDescriptions = {
+  general: '接口地址、模型、机器人身份与默认名单',
+  ai: '采样参数、请求超时与后台分析参数',
+  admin: '管理台访问令牌与监听地址',
+  conversation: '上下文长度、消息聚合、引用兜底与表达轮数',
+  style: '回复字数、主语与标点习惯',
+  messages: '启动、停止、遗忘与重启命令的回复文案',
+  memory: '长期记忆摘要、过期与遗忘曲线',
+  emotion: '情绪衰减与好感判定',
+  humanity: '社交电量、昼夜节律、注意力与认知偏差',
+  proactive: '主动发起对话的免打扰时段与检查间隔',
+  vision: '识图模型、接口地址与图片写入记忆',
+  speech: '语音转写服务与大小限制',
+  search: '联网搜索工具与代理接口',
+  world: '直播巡视、看直播记录与开播分享',
+  reminder: '「提醒我」的频率防护与数量上限',
+  embedding: '向量检索模型与接口',
+  sticker: '表情包自动收集、数量与替换',
+  quota: '分时段回复配额',
+  anti_injection: '输入输出拦截、频率限制与自动封禁',
+  notice: '戳一戳回戳与群内通知是否进入感官',
+  log: '日志文件开关、级别与保留天数',
+}
+
 const currentSection = computed(() => {
   return sections.find(s => s.id === activeSection.value) || sections[0]
 })
 
-const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase())
 const totalFieldCount = computed(() => sections.reduce((n, sec) => n + sec.fields.length, 0))
-
-function sectionMatches(sec) {
-  const q = normalizedQuery.value
-  if (!q) return false
-  return sec.label.toLowerCase().includes(q) || sec.id.toLowerCase().includes(q)
-}
-
-function fieldMatches(f, sec) {
-  const q = normalizedQuery.value
-  if (!q) return true
-  if (sectionMatches(sec)) return true
-  return f.label.toLowerCase().includes(q) || f.key.toLowerCase().includes(q)
-}
-
-function matchedFields(sec) {
-  return sec.fields.filter(f => fieldMatches(f, sec))
-}
-
-const visibleSections = computed(() => {
-  if (!normalizedQuery.value) return sections
-  return sections.filter(sec => matchedFields(sec).length > 0)
-})
-
-const matchedFieldCount = computed(() => {
-  if (!normalizedQuery.value) return totalFieldCount.value
-  return visibleSections.value.reduce((n, sec) => n + matchedFields(sec).length, 0)
-})
-
-function sectionMatchCount(sec) {
-  return normalizedQuery.value ? matchedFields(sec).length : sec.fields.length
-}
-
-const displayFields = computed(() => {
-  const sec = currentSection.value
-  if (!sec) return []
-  return normalizedQuery.value ? matchedFields(sec) : sec.fields
-})
-
-watch(searchQuery, () => {
-  if (!normalizedQuery.value) return
-  if (!visibleSections.value.some(sec => sec.id === activeSection.value)) {
-    activeSection.value = visibleSections.value[0]?.id || activeSection.value
-  }
-})
+const groupedSections = computed(() => navGroups.map(group => ({
+  label: group.label,
+  sections: group.ids.map(id => sections.find(sec => sec.id === id)).filter(Boolean)
+})))
+const currentSectionDesc = computed(() => sectionDescriptions[currentSection.value?.id] || '')
 
 function getVal(f) {
   if (!config.value) return null
@@ -584,15 +568,13 @@ onUnmounted(() => {
 <style scoped>
 .config-layout { display: flex; gap: 20px; align-items: flex-start; }
 .config-nav { position: sticky; top: 0; max-height: calc(100vh - 112px); overflow-y: auto; }
-.config-search { position: relative; margin-bottom: 8px; }
-.config-search .glass-input { width: 100%; padding-right: 28px; }
-.search-clear { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; border: none; border-radius: 50%; background: var(--surface-hover); color: var(--text-2); cursor: pointer; line-height: 1; font-size: 14px; }
-.search-clear:hover { color: var(--primary); }
-.nav-summary { font-size: 11px; color: var(--text-3); padding: 0 6px 6px; border-bottom: 1px solid var(--border); margin-bottom: 6px; }
+.nav-summary { font-size: 11px; color: var(--text-3); padding: 0 6px 8px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+.nav-group { margin-bottom: 10px; }
+.nav-group:last-child { margin-bottom: 0; }
+.nav-group-label { font-size: 10px; font-weight: 600; letter-spacing: 0.08em; color: var(--text-3); padding: 4px 6px 3px; }
 .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-count { flex-shrink: 0; min-width: 18px; padding: 0 5px; border-radius: var(--radius-full); background: var(--border-light); color: var(--text-3); font-size: 10px; text-align: center; font-variant-numeric: tabular-nums; }
 .nav-item.active .nav-count { background: rgba(255, 255, 255, 0.22); color: white; }
-.nav-empty { padding: 12px 8px; font-size: 12px; color: var(--text-3); text-align: center; }
 .apply-notice { padding: 11px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-2); background: var(--surface); font-size: 12px; line-height: 1.6; }
 .json-input { min-height: 130px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: pre; }
 .nav-section { margin-bottom: 2px; }
@@ -605,6 +587,7 @@ onUnmounted(() => {
 .card-title-wrap { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .card-header h3 { font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .field-count { font-size: 11px; color: var(--text-3); }
+.section-desc { margin: -6px 0 14px; font-size: 12px; color: var(--text-3); line-height: 1.6; }
 .header-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sec-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
 .field-list { display: flex; flex-direction: column; }
@@ -626,17 +609,16 @@ onUnmounted(() => {
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .empty { text-align: center; padding: 32px; color: var(--text-3); }
 .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 200; display: flex; align-items: center; justify-content: center; }
-.modal { width: 480px; max-width: calc(100vw - 32px); max-height: 85vh; overflow-y: auto; padding: 24px; }
-.modal-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.modal { display: flex; flex-direction: column; width: 520px; max-width: calc(100vw - 32px); max-height: 85vh; overflow: hidden; padding: 24px; }
+.modal-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-shrink: 0; }
 .modal-head h3 { font-size: 15px; font-weight: 600; }
 .edit-count { font-size: 11px; color: var(--text-3); }
-.modal-error { margin-bottom: 12px; padding: 9px 12px; border-radius: var(--radius-xs); background: var(--danger-subtle); border: 1px solid var(--danger); color: var(--danger); font-size: 12px; line-height: 1.5; }
-.edit-fields { display: flex; flex-direction: column; gap: 12px; }
+.modal-error { margin-bottom: 12px; padding: 9px 12px; border-radius: var(--radius-xs); background: var(--danger-subtle); border: 1px solid var(--danger); color: var(--danger); font-size: 12px; line-height: 1.5; flex-shrink: 0; }
+.edit-fields { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
 .edit-field { display: flex; flex-direction: column; gap: 4px; }
-.edit-field label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--text-2); }
-.field-key { font-size: 10px; font-weight: 400; color: var(--text-3); font-family: var(--font-mono); }
+.edit-field label { font-size: 12px; font-weight: 600; color: var(--text-2); }
 .edit-field .glass-input, .edit-field .glass-select { width: 100%; }
-.modal-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.modal-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); flex-shrink: 0; }
 .dirty-hint { margin-right: auto; font-size: 11px; color: var(--warning); }
 
 .config-error-banner {
