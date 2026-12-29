@@ -1,21 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
+use super::debounce::{CoalescePolicy, Scenario, Window};
 use super::shared::CtxKey;
-
-/// 聚合策略：一段时间里说的话要凑成一批，一次交给她看
-///
-/// 早先批次按 (群, 用户) 各自 `batch_timeout_ms` 到期，于是同一个人
-/// 隔 3 秒说的三句话被切成三个轮次、各回一句——"一句一句地回"就是
-/// 这么来的。现在按**对话流**（同一个人的私聊 / 同一个群）聚合：
-/// 一段话没说完就继续等，说完了整批一起看，让她自己决定接哪几条。
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct CoalescePolicy {
-    /// 静默窗口：这个对话流安静多久，就算"这段话说完了"
-    pub quiet_ms: u64,
-    /// 硬上限：最老的一条等了多久，哪怕还在刷屏也要先看一眼
-    pub max_wait_ms: u64,
-}
 
 /// 对话流：聚合的粒度是"一段正在进行的对话"，不是"某个人"
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,6 +16,16 @@ impl StreamKey {
         match key {
             (group, _) if group > 0 => Self::Group(group),
             (_, user) => Self::Private(user),
+        }
+    }
+
+    /// 当前这段对话属于哪一档场景：私聊优先，其次被点名、续聊、旁观
+    fn scenario(self, urgent: bool, active_groups: &HashSet<u64>) -> Scenario {
+        match self {
+            Self::Private(_) => Scenario::Private,
+            Self::Group(_) if urgent => Scenario::Called,
+            Self::Group(group) if active_groups.contains(&group) => Scenario::Active,
+            Self::Group(_) => Scenario::Ambient,
         }
     }
 }
@@ -50,11 +47,9 @@ impl StreamSnapshot {
         self.urgent |= batch.urgent;
     }
 
-    /// 这段话是不是已经"说完了"，或者再不看就太迟钝了
-    fn is_ready(&self, now: Instant, policy: CoalescePolicy) -> bool {
-        self.urgent
-            || now.duration_since(self.newest).as_millis() >= policy.quiet_ms as u128
-            || now.duration_since(self.oldest).as_millis() >= policy.max_wait_ms as u128
+    /// 这段话在给定窗口下是不是已经"说完了"，或者再不看就太迟钝了
+    fn is_ready(&self, now: Instant, window: Window) -> bool {
+        window.is_ready(now, self.oldest, self.newest)
     }
 }
 
@@ -148,6 +143,11 @@ pub(crate) struct BatchBuffer {
 }
 
 impl BatchBuffer {
+    /// 当前是否有尚未取走的批次（主循环空转时跳过取配置与锁）
+    pub(crate) fn is_empty(&self) -> bool {
+        self.batches.is_empty()
+    }
+
     pub(crate) fn append_at(
         &mut self,
         key: (u64, u64),
@@ -223,20 +223,24 @@ impl BatchBuffer {
         )
     }
 
-    /// 取出所有"这段话说完了"（或被点名、或等太久）的批次
+    /// 取出所有按各自场景窗口已经就绪的批次
     ///
     /// 一次性取出（而非逐个回调）是为了让调用方在**不持有缓冲借用**的情况下
     /// 继续做分发与投递。
     pub(crate) fn take_ready(
         &mut self,
         policy: CoalescePolicy,
+        active_groups: &HashSet<u64>,
         is_busy: impl Fn(CtxKey) -> bool,
     ) -> Vec<(CtxKey, TakenBatch)> {
         let now = Instant::now();
         let ready: HashSet<StreamKey> = self
             .stream_summaries(&is_busy)
             .into_iter()
-            .filter(|(_, snapshot)| snapshot.is_ready(now, policy))
+            .filter(|(stream, snapshot)| {
+                let scenario = stream.scenario(snapshot.urgent, active_groups);
+                snapshot.is_ready(now, policy.window(scenario))
+            })
             .map(|(stream, _)| stream)
             .collect();
 
@@ -388,39 +392,106 @@ mod tests {
         )
     }
 
-    const POLICY: CoalescePolicy = CoalescePolicy {
-        quiet_ms: 3500,
-        max_wait_ms: 15000,
-    };
+    const AMBIENT: Window = Window::new(3500, 15000);
 
     #[test]
     fn a_stream_still_talking_is_not_done() {
         let (s, now) = snapshot(4000, 500, false);
-        assert!(!s.is_ready(now, POLICY), "安静才 0.5s，这段话还没说完");
+        assert!(!s.is_ready(now, AMBIENT), "安静才 0.5s，这段话还没说完");
     }
 
     #[test]
     fn a_quiet_gap_hands_over_the_whole_batch() {
         let (s, now) = snapshot(4000, 3600, false);
-        assert!(s.is_ready(now, POLICY), "已经安静 3.6s，该看了");
+        assert!(s.is_ready(now, AMBIENT), "已经安静 3.6s，该看了");
     }
 
     #[test]
     fn a_stream_that_never_goes_quiet_still_gets_read() {
         // 最老的已经等了 15s，但最新一条刚刚才到：靠静默永远不触发，硬上限兜底
         let (s, now) = snapshot(15100, 100, false);
-        assert!(s.is_ready(now, POLICY), "最老一条等了 15s，不能再拖");
+        assert!(s.is_ready(now, AMBIENT), "最老一条等了 15s，不能再拖");
     }
 
     #[test]
-    fn being_called_skips_the_coalescing_window() {
-        let (s, now) = snapshot(100, 100, true);
-        assert!(s.is_ready(now, POLICY), "被叫到就立刻交出去");
+    fn scenario_is_chosen_by_stream_urgency_and_recent_group_activity() {
+        let active = HashSet::from([20001]);
+        assert_eq!(
+            StreamKey::Private(1001).scenario(true, &active),
+            Scenario::Private,
+            "私聊永远走私聊档"
+        );
+        assert_eq!(
+            StreamKey::Group(20001).scenario(true, &active),
+            Scenario::Called,
+            "被点名优先于续聊"
+        );
+        assert_eq!(
+            StreamKey::Group(20001).scenario(false, &active),
+            Scenario::Active,
+            "她刚回过的群走续聊档"
+        );
+        assert_eq!(
+            StreamKey::Group(20002).scenario(false, &active),
+            Scenario::Ambient,
+            "没参与过的群走旁观档"
+        );
+    }
+
+    #[test]
+    fn active_group_can_finish_before_ambient_window() {
+        let (s, now) = snapshot(4000, 2500, false);
+        assert!(s.is_ready(now, Window::new(2500, 12000)), "续聊窗口更短");
+        assert!(!s.is_ready(now, Window::new(3500, 15000)), "旁观窗口还在等");
+    }
+
+    #[test]
+    fn called_batch_is_ready_immediately_under_zero_window() {
+        let policy = CoalescePolicy {
+            private: Window::new(60_000, 60_000),
+            called: Window::new(0, 0),
+            active: Window::new(60_000, 60_000),
+            ambient: Window::new(60_000, 60_000),
+        };
+        let mut buffer = BatchBuffer::default();
+        buffer.append_at((20001, 10_001), 1, "叫你呢", 0, true, 1_000);
+        assert_eq!(
+            buffer.take_ready(policy, &HashSet::new(), |_| false).len(),
+            1,
+            "被点名默认 0/0 窗口，立刻交出去"
+        );
+    }
+
+    #[test]
+    fn take_ready_uses_the_active_group_set() {
+        let policy = CoalescePolicy {
+            private: Window::new(60_000, 60_000),
+            called: Window::new(60_000, 60_000),
+            active: Window::new(0, 0),
+            ambient: Window::new(60_000, 60_000),
+        };
+        let mut buffer = BatchBuffer::default();
+        buffer.append_at((20001, 10_001), 1, "续聊", 0, false, 1_000);
+        assert!(
+            buffer
+                .take_ready(policy, &HashSet::new(), |_| false)
+                .is_empty(),
+            "不在活跃群集合里按旁观窗口等"
+        );
+        assert_eq!(
+            buffer
+                .take_ready(policy, &HashSet::from([20001]), |_| false)
+                .len(),
+            1,
+            "在活跃群集合里按续聊窗口立刻取出"
+        );
     }
 
     const NOW: CoalescePolicy = CoalescePolicy {
-        quiet_ms: 0,
-        max_wait_ms: 0,
+        private: Window::new(0, 0),
+        called: Window::new(0, 0),
+        active: Window::new(0, 0),
+        ambient: Window::new(0, 0),
     };
 
     #[test]
@@ -435,7 +506,7 @@ mod tests {
         }]);
         assert_eq!(removed, 1, "只摘掉被撤回的那一条");
 
-        let ready = buffer.take_ready(NOW, |_| false);
+        let ready = buffer.take_ready(NOW, &HashSet::new(), |_| false);
         let messages: Vec<&str> = ready
             .iter()
             .map(|(_, taken)| taken.messages.as_str())
@@ -455,7 +526,7 @@ mod tests {
             1
         );
         assert!(
-            buffer.take_ready(NOW, |_| false).is_empty(),
+            buffer.take_ready(NOW, &HashSet::new(), |_| false).is_empty(),
             "空批次不该被交出去"
         );
     }
@@ -466,7 +537,7 @@ mod tests {
         buffer.append_at((20001, 10_001), 2, "后到", 0, false, 2_000);
         buffer.append_at((20001, 10_001), 1, "先到", 0, false, 1_000);
 
-        let ready = buffer.take_ready(NOW, |_| false);
+        let ready = buffer.take_ready(NOW, &HashSet::new(), |_| false);
         assert_eq!(ready[0].1.messages, "先到\n后到");
         assert_eq!(ready[0].1.message_ids, vec![1, 2]);
     }

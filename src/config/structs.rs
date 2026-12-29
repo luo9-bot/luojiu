@@ -198,14 +198,32 @@ pub(crate) struct ConversationConfig {
     /// AI 没有指定引用时，她回的那句话后面隔了这么多条别人的消息才自动带引用；0 关闭自动兜底（AI 仍可用 say 主动引用）
     #[serde(default = "default_quote_after_messages")]
     pub quote_after_messages: u32,
-    /// 聚合静默窗口 (毫秒)：一个对话流安静这么久，就算"这段话说完了"，
+    /// 群聊旁观场景的聚合静默窗口 (毫秒)：一个对话流安静这么久，就算"这段话说完了"，
     /// 整批一起交给她看一次，而不是每条消息各回一句
     #[serde(default = "default_batch_timeout")]
     pub batch_timeout_ms: u64,
-    /// 聚合硬上限 (毫秒)：最老的一条等了这么久，哪怕还在刷屏也要先看一眼，
+    /// 群聊旁观场景的聚合硬上限 (毫秒)：最老的一条等了这么久，哪怕还在刷屏也要先看一眼，
     /// 否则热闹的群里她会被一直拖着不开口
     #[serde(default = "default_batch_max_wait")]
     pub batch_max_wait_ms: u64,
+    /// 私聊场景的聚合静默窗口 (毫秒)
+    #[serde(default = "default_private_batch_timeout")]
+    pub private_batch_timeout_ms: u64,
+    /// 私聊场景的聚合硬上限 (毫秒)
+    #[serde(default = "default_private_batch_max_wait")]
+    pub private_batch_max_wait_ms: u64,
+    /// 群聊被点名（@ 或叫名字）时的聚合静默窗口 (毫秒)，0 表示立即交出去
+    #[serde(default = "default_called_batch_timeout")]
+    pub called_batch_timeout_ms: u64,
+    /// 群聊被点名时的聚合硬上限 (毫秒)
+    #[serde(default = "default_called_batch_max_wait")]
+    pub called_batch_max_wait_ms: u64,
+    /// 群聊续聊（她最近在这个群说过话）时的聚合静默窗口 (毫秒)
+    #[serde(default = "default_active_batch_timeout")]
+    pub active_batch_timeout_ms: u64,
+    /// 群聊续聊时的聚合硬上限 (毫秒)
+    #[serde(default = "default_active_batch_max_wait")]
+    pub active_batch_max_wait_ms: u64,
     #[serde(default = "default_max_typing_delay")]
     pub max_typing_delay_ms: u64,
     #[serde(default = "default_reply_follow_up_secs")]
@@ -237,6 +255,12 @@ impl Default for ConversationConfig {
             quote_after_messages: default_quote_after_messages(),
             batch_timeout_ms: default_batch_timeout(),
             batch_max_wait_ms: default_batch_max_wait(),
+            private_batch_timeout_ms: default_private_batch_timeout(),
+            private_batch_max_wait_ms: default_private_batch_max_wait(),
+            called_batch_timeout_ms: default_called_batch_timeout(),
+            called_batch_max_wait_ms: default_called_batch_max_wait(),
+            active_batch_timeout_ms: default_active_batch_timeout(),
+            active_batch_max_wait_ms: default_active_batch_max_wait(),
             max_typing_delay_ms: default_max_typing_delay(),
             reply_follow_up_secs: default_reply_follow_up_secs(),
             action_descriptions: default_action_descriptions(),

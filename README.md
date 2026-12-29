@@ -201,7 +201,7 @@ NapCat 的 `luo9_request` 主题接进同一条感官：有人加她、有人邀
   ├─ 黑名单 / 防注入检查
   ├─ 人物档案登记、工作记忆、表情包自动收集
   └─ 并入对话流批次（state::BatchBuffer）
-       静默窗口 batch_timeout_ms、硬上限 batch_max_wait_ms、@ 或点名即到
+       四档场景化防抖（私聊 / 被点名 / 群聊续聊 / 群聊旁观），默认 @ 或点名即到
 
 批次到期（conversation::handler）
   ├─ 危机检测 → 强制回复
@@ -272,7 +272,7 @@ world:
 | 特性 | 群聊 | 私聊 |
 |------|------|------|
 | 决策路径 | `voice::speak_group`（回神 + 工具循环，可沉默/发图/定计划） | `voice::speak_private`（同一条语音管线与工具集） |
-| 批次 | 按对话流聚合，@ 或点名即到 | 同样按对话流聚合 |
+| 批次 | 按对话流聚合，按场景窗口防抖，@ 或点名即到 | 同样按对话流聚合，私聊单独一档窗口 |
 | 上下文 | 群历史、群里的势（`mind::social`）、群里谁在等 | 单人消息流（落盘，重启后恢复）与人物档案 |
 | 主动消息 | 群级冷却 | 需用户回复 |
 
@@ -504,8 +504,15 @@ darling_qq: 0                 # "认定的人"，有特殊情感反应
 
 # ── 对话
 conversation:
-  batch_timeout_ms: 3500      # 一段话安静这么久就整批交出去
-  batch_max_wait_ms: 15000    # 还在刷屏时最老一条的硬上限
+  # 消息防抖四档：静默窗口 / 硬上限（毫秒）
+  batch_timeout_ms: 3500      # 群聊旁观：一段话安静这么久就整批交出去
+  batch_max_wait_ms: 15000    # 群聊旁观硬上限
+  private_batch_timeout_ms: 1500
+  private_batch_max_wait_ms: 8000
+  called_batch_timeout_ms: 0  # 群聊被 @ / 叫名字：0=立刻
+  called_batch_max_wait_ms: 0
+  active_batch_timeout_ms: 2500    # 群聊续聊（最近在群里说过话）
+  active_batch_max_wait_ms: 12000
   max_history: 10             # 对话历史轮数
   silence_cooldown_secs: 90   # 她刚决定不说话后的重评间隔
   filter_shell_level: standard # off / standard / strict

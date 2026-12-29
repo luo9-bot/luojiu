@@ -46,6 +46,24 @@ pub(super) fn default_batch_timeout() -> u64 {
 pub(super) fn default_batch_max_wait() -> u64 {
     15000
 }
+pub(super) fn default_private_batch_timeout() -> u64 {
+    1500
+}
+pub(super) fn default_private_batch_max_wait() -> u64 {
+    8000
+}
+pub(super) fn default_called_batch_timeout() -> u64 {
+    0
+}
+pub(super) fn default_called_batch_max_wait() -> u64 {
+    0
+}
+pub(super) fn default_active_batch_timeout() -> u64 {
+    2500
+}
+pub(super) fn default_active_batch_max_wait() -> u64 {
+    12000
+}
 pub(super) fn default_max_typing_delay() -> u64 {
     4000
 }

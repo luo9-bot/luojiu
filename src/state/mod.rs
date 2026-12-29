@@ -6,8 +6,10 @@
 //!
 //! 两者早先共用一个 `thread_local`，后台改动因此落在自己线程的副本上。
 
+mod debounce;
 mod local;
 mod shared;
 
-pub(crate) use local::{BatchBuffer, CoalescePolicy, GateState, TakenBatch};
+pub(crate) use debounce::{CoalescePolicy, Window};
+pub(crate) use local::{BatchBuffer, GateState, TakenBatch};
 pub(crate) use shared::SharedState;

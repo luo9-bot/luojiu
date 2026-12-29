@@ -123,7 +123,7 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 | 模块 | 功能 |
 |------|------|
 | `conversation/handler.rs` | 私聊语音路径 + 群聊调度、回复落地簿记 |
-| `conversation/batch.rs` | **突发聚合**：把一段时间的话凑成一批，一次交给她看 |
+| `conversation/batch.rs` | **突发聚合**：按四档场景窗口把一段时间的话凑成一批，一次交给她看 |
 | `conversation/history.rs` | **私聊历史落盘**：重启后接回最近 72 小时的对话，遗忘时内存与状态库一起清 |
 | `conversation/context.rs` | 场景上下文：状态以第一人称体验注入 |
 | `conversation/perception.rs` | **消息段转写**：文本、@、图片、语音、文件、转发、卡片、引用逐段成句；引用回复按 `(会话, 消息号)` 查最近消息台账渲染成 `[回复 说话人：正文]`（过期/撤回/查不到退回 `[回复]`）；未知段留类型名，段参数（URL / file key / rkey）不外泄 |
@@ -144,9 +144,11 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 
 | 机制 | 说明 |
 |------|------|
-| 静默窗口 `batch_timeout_ms`（默认 3500ms） | 这个流安静这么久就算"这段话说完了"，整批一起交出去 |
-| 硬上限 `batch_max_wait_ms`（默认 15000ms） | 最老的一条等了这么久，哪怕还在刷屏也先看一眼 |
-| 点名即到 | @ 她或叫她名字的那条不等窗口，立刻交出去 |
+| 场景分档 | 按对话流分四档（`state/debounce.rs`）：私聊、群聊被点名、群聊续聊（她在 `reply_follow_up_secs` 内回过这个群）、群聊旁观，各取自己的静默窗口与硬上限 |
+| 群聊旁观 | 默认静默 `batch_timeout_ms` 3500ms / 硬上限 `batch_max_wait_ms` 15000ms |
+| 私聊 | 默认静默 `private_batch_timeout_ms` 1500ms / 硬上限 `private_batch_max_wait_ms` 8000ms |
+| 被点名 | 默认 `called_batch_timeout_ms` 0 / `called_batch_max_wait_ms` 0，即 @ 她或叫她名字立刻交出去 |
+| 群聊续聊 | 默认静默 `active_batch_timeout_ms` 2500ms / 硬上限 `active_batch_max_wait_ms` 12000ms |
 | 时间序 | 批内按真实到达时刻（毫秒）排序后再递给她 |
 
 为什么：早先批次按 (群, 用户) 各自 `batch_timeout_ms` 到期，同一个人隔 3 秒说的三句话
@@ -264,6 +266,6 @@ observe 纯内存更新（主循环零 IO），周期 tick（60s）统一衰减�
 
 ## 文件统计
 
-- Rust 源文件：214（`src/**/*.rs` 的口径，含 `src/config/structs/` 与 `src/db/` 的 `state_json.rs`、`emotion.rs`、`quota.rs`、`shadow.rs`、`audit.rs`、`snapshot.rs`，以及 `src/util/jsonl.rs`、`src/util/ingest.rs`、`src/recall.rs`、`src/mute.rs`、`src/anti_injection/scan.rs`、`src/notice/tests.rs`、`src/request/tests.rs`、`src/schedule/store/tests.rs`、`src/conversation/perception/tests.rs`、`src/vision/tests.rs`、`src/world/share.rs`、`src/prompt/manager/tests.rs`、`src/prompt/manager/merge_tests.rs`、`src/voice/tests.rs`、`src/speech/tests.rs`、`src/conversation/handler/tests.rs`、`src/config/structs/tests.rs`、`src/admin/query.rs`、`src/voice/guard.rs` 与 `src/anti_injection/patterns/tables/` 的三个表文件）
+- Rust 源文件：215（`src/**/*.rs` 的口径，含 `src/config/structs/` 与 `src/db/` 的 `state_json.rs`、`emotion.rs`、`quota.rs`、`shadow.rs`、`audit.rs`、`snapshot.rs`，以及 `src/util/jsonl.rs`、`src/util/ingest.rs`、`src/recall.rs`、`src/mute.rs`、`src/anti_injection/scan.rs`、`src/notice/tests.rs`、`src/request/tests.rs`、`src/schedule/store/tests.rs`、`src/conversation/perception/tests.rs`、`src/vision/tests.rs`、`src/world/share.rs`、`src/prompt/manager/tests.rs`、`src/prompt/manager/merge_tests.rs`、`src/voice/tests.rs`、`src/speech/tests.rs`、`src/conversation/handler/tests.rs`、`src/config/structs/tests.rs`、`src/admin/query.rs`、`src/voice/guard.rs`、`src/state/debounce.rs` 与 `src/anti_injection/patterns/tables/` 的三个表文件）
 - 配置结构体字段：200+
 - 数据持久化文件：JSON 格式，存储在 `data_dir()`

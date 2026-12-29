@@ -79,6 +79,17 @@ impl SharedState {
             .map(|t| t.elapsed().as_secs())
     }
 
+    /// 她最近发过言、仍在“续聊”时间内的群集合
+    pub(crate) fn recent_active_groups(&self, timeout_secs: u64) -> HashSet<u64> {
+        self.last_reply_times
+            .iter()
+            .filter_map(|(&(group_id, user_id), since)| {
+                (group_id > 0 && user_id == 0 && since.elapsed().as_secs() < timeout_secs)
+                    .then_some(group_id)
+            })
+            .collect()
+    }
+
     /// 记录机器人在群里发出的消息
     pub(crate) fn record_bot_message(&mut self, group_id: u64, message: &str) {
         let entry = self.recent_bot_messages.entry(group_id).or_default();
@@ -347,5 +358,17 @@ mod tests {
         );
         state.forget_user_shared(7);
         assert!(state.get_conversation_summary(0, 7).is_empty());
+    }
+
+    #[test]
+    fn recent_active_groups_only_lists_groups_she_recently_replied_to() {
+        let mut state = SharedState::new();
+        state.record_reply(20001, 10001);
+        state.record_reply(0, 10001);
+        let active = state.recent_active_groups(300);
+        assert!(active.contains(&20001), "她刚回过的群算续聊");
+        assert!(!active.contains(&20002), "没回过的群不算续聊");
+        assert_eq!(active.len(), 1, "私聊回复不算群续聊");
+        assert!(state.recent_active_groups(0).is_empty(), "超时为 0 时不认为在续聊");
     }
 }

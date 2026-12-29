@@ -11,14 +11,15 @@
 //! 早先版本为了"等尾部消息一起合并"在这里 `sleep(500ms)`，等于每处理
 //! 一批就把整个插件的事件循环停半秒——用户消息被推迟看见、新消息在
 //! 队列里堆积、回神与定时任务一起被拖慢。合并现在由 `CoalescePolicy`
-//! 决定：说完了才取，取出来就立刻送走。
+//! 决定：说完了才取，取出来就立刻送走。等待窗口按场景分四档
+//! （私聊 / 被点名 / 群聊续聊 / 群聊旁观），由 `state::debounce` 判定。
 
 use std::collections::HashMap;
 
 use tracing::{info, warn};
 
 use super::handler::{GroupBatch, process_message};
-use crate::state::CoalescePolicy;
+use crate::state::{CoalescePolicy, Window};
 use crate::util::MutexExt;
 use crate::{MESSAGE_QUEUE, ProcessingTask, batches, config, processing_users};
 
@@ -72,18 +73,38 @@ pub(crate) fn retract_recalled() {
 }
 
 pub(crate) fn process_expired_batches() {
+    if batches(|b| b.is_empty()) {
+        return;
+    }
     let cfg = config::get();
     let policy = CoalescePolicy {
-        quiet_ms: cfg.conversation.batch_timeout_ms,
-        max_wait_ms: cfg.conversation.batch_max_wait_ms,
+        private: Window::new(
+            cfg.conversation.private_batch_timeout_ms,
+            cfg.conversation.private_batch_max_wait_ms,
+        ),
+        called: Window::new(
+            cfg.conversation.called_batch_timeout_ms,
+            cfg.conversation.called_batch_max_wait_ms,
+        ),
+        active: Window::new(
+            cfg.conversation.active_batch_timeout_ms,
+            cfg.conversation.active_batch_max_wait_ms,
+        ),
+        ambient: Window::new(
+            cfg.conversation.batch_timeout_ms,
+            cfg.conversation.batch_max_wait_ms,
+        ),
     };
+    let active_groups = crate::read_shared_state(|state| {
+        state.recent_active_groups(cfg.conversation.reply_follow_up_secs)
+    });
 
-    // 收集所有"这段话说完了"的批次，跳过正在处理中的用户。
+    // 收集所有按场景窗口已经就绪的批次，跳过正在处理中的用户。
     // `take_ready` 一次性返回结果，因此这里不把缓冲借用带出闭包。
     let ready: Vec<GroupBatch> = {
         let processing = processing_users().lock_recover();
         batches(|b| {
-            b.take_ready(policy, |key| {
+            b.take_ready(policy, &active_groups, |key| {
                 processing.contains(&key) || crate::speech::is_pending(key.0, key.1)
             })
         })
