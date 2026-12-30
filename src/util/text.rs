@@ -62,6 +62,19 @@ pub(crate) fn strip_cq_codes(text: &str) -> String {
     out.trim().to_string()
 }
 
+/// 剥掉文本里的 HTML 标签（模型偶尔会输出 `<img src="..." />` 这类标记）
+///
+/// 只匹配真正的标签形状：`<` 或 `</` 后紧跟 ASCII 字母直到 `>`，
+/// 因此 `1 < 2`、`a<b`、中文尖括号不会被误删。返回（清理后的文本, 是否命中）。
+pub(crate) fn strip_html_tags(text: &str) -> (String, bool) {
+    let tag = crate::util::static_regex(r"(?i)</?[a-z][a-z0-9:-]*(?:\s[^<>]*?)?\s*/?>");
+    if !tag.is_match(text) {
+        return (text.to_string(), false);
+    }
+    let cleaned = tag.replace_all(text, "");
+    (cleaned.trim().to_string(), true)
+}
+
 /// 按字符（不是字节）截断，中文不会被切坏
 ///
 /// 按字节截断会把一个汉字切成半个 UTF-8 序列，那是 `String` 层面不可能出现、
@@ -189,6 +202,22 @@ mod tests {
     fn cache_key_lowercases_ascii_without_touching_chinese() {
         assert_eq!(normalize_cache_key("Rust 怎么装"), "rust 怎么装");
         assert_eq!(normalize_cache_key("猫"), "猫");
+    }
+
+    #[test]
+    fn strips_html_tags_but_keeps_plain_comparisons() {
+        let (cleaned, hit) =
+            strip_html_tags("<img src=\"https://api.silot.cn/api/qsign/image/other.php\" />");
+        assert!(hit);
+        assert_eq!(cleaned, "");
+
+        let (cleaned, hit) = strip_html_tags("看这个<img src=\"x\" />图");
+        assert!(hit);
+        assert_eq!(cleaned, "看这个图");
+
+        let (cleaned, hit) = strip_html_tags("1 < 2 且 a<b");
+        assert!(!hit);
+        assert_eq!(cleaned, "1 < 2 且 a<b");
     }
 
     /// 按字符截断：中文不会被切成半个，没超长就不加省略号

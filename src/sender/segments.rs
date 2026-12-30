@@ -79,7 +79,11 @@ pub(crate) fn clean_reply(reply: &str) -> String {
     result = crate::emoji::strip_emoji(&result);
 
     // 3. 规范化连续分段符
-    result.replace("|^||^|", "|^|")
+    result = result.replace("|^||^|", "|^|");
+
+    // 4. 剥掉模型误输出的 HTML 标签（如 `<img src="..." />`）
+    let (result, _) = crate::util::strip_html_tags(&result);
+    result
 }
 
 /// 单独成一条气泡时显得像「话说一半」的句尾续接标点
@@ -347,6 +351,14 @@ mod tests {
         let total: usize = bubbles.iter().map(|b| b.replace('\n', "").chars().count()).sum();
         assert_eq!(total, 30);
         assert!(bubbles[3].contains('\n'));
+    }
+
+    #[test]
+    fn clean_reply_strips_html_tags() {
+        assert_eq!(
+            clean_reply("看这个<img src=\"https://x/y.png\" />"),
+            "看这个"
+        );
     }
 
     #[test]

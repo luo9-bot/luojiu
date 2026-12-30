@@ -59,6 +59,26 @@ fn guard_drops_only_the_echo_segment() {
 }
 
 #[test]
+fn guard_strips_raw_markup_and_blocks_tag_only_reply() {
+    assert_eq!(
+        guard_voice_reply(
+            "<img src=\"https://api.silot.cn/api/qsign/image/other.php\" />",
+            "洛玖",
+            TOOLS
+        ),
+        None
+    );
+    assert_eq!(
+        guard_voice_reply("看这个<img src=\"https://x/y.png\" />", "洛玖", TOOLS),
+        Some("看这个".to_string())
+    );
+    assert_eq!(
+        guard_voice_reply("[CQ:at,qq=all] 来", "洛玖", TOOLS),
+        Some("来".to_string())
+    );
+}
+
+#[test]
 fn guard_keeps_normal_speech() {
     // "finish" 出现在句中是正常聊天，不拦
     assert_eq!(

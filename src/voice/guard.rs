@@ -48,6 +48,16 @@ pub(super) fn clean_voice_reply(reply: &str, bot_name: &str) -> String {
 /// 转写复读是**分段污染**：只剔掉复读段，同一轮的正常发言保留。
 pub(super) fn guard_voice_reply(reply: &str, bot_name: &str, tool_names: &[&str]) -> Option<String> {
     let cleaned = clean_voice_reply(reply, bot_name);
+    let (cleaned, had_html) = crate::util::strip_html_tags(&cleaned);
+    if had_html {
+        warn!(reply = %reply, "voice: 已剥离模型输出中的 HTML 标签");
+    }
+    let cleaned = if cleaned.contains("[CQ:") {
+        warn!(reply = %reply, "voice: 已剥离模型输出中的 CQ 码");
+        crate::util::strip_cq_codes(&cleaned)
+    } else {
+        cleaned
+    };
     if cleaned.is_empty() {
         return None;
     }
