@@ -429,9 +429,19 @@ pub(crate) fn handle_conversations(
             // GET /api/conversations -- 列出所有活跃群聊和私聊
             let groups = crate::get_active_groups();
             let users = crate::get_active_users();
+            let private_user_details: Vec<serde_json::Value> = users
+                .iter()
+                .map(|&user_id| {
+                    serde_json::json!({
+                        "user_id": user_id,
+                        "display_name": crate::person_info::get_display_name(user_id, 0),
+                    })
+                })
+                .collect();
             ok(serde_json::json!({
                 "groups": groups,
                 "private_users": users,
+                "private_user_details": private_user_details,
             }))
         }
         Method::Post => {

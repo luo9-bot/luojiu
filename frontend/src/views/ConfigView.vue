@@ -54,18 +54,22 @@
           </div>
           <p class="section-desc">{{ currentSectionDesc }}</p>
           <div class="field-list">
-            <div v-for="f in currentSection.fields" :key="f.key" class="field-item">
+            <div v-for="f in currentSection.fields" :key="f.key" class="field-item"
+                 :class="{ 'field-item-array': isArrayField(f) }">
               <div class="field-label">{{ f.label }}</div>
-              <div class="field-value">
+              <template v-if="isArrayField(f)">
+                <NumberSetEditor
+                  :model-value="getVal(f) || []"
+                  :candidates="candidatesFor(f)"
+                  :placeholder="arrayPlaceholder(f)"
+                  :empty-text="f.emptyText || '暂无候选项，可在下方手动添加'"
+                  :disabled="Boolean(fieldSaving)"
+                  @update:model-value="val => saveArrayField(f, val)" />
+              </template>
+              <div v-else class="field-value">
                 <template v-if="f.type === 'bool'">
                   <span class="toggle-dot" :class="{ on: getVal(f) }"></span>
                   <span>{{ getVal(f) ? '是' : '否' }}</span>
-                </template>
-                <template v-else-if="f.type === 'array'">
-                  <span class="array-chips">
-                    <span v-for="(item, i) in (getVal(f) || [])" :key="i" class="chip-sm">{{ item }}</span>
-                    <span v-if="!(getVal(f) || []).length" class="text-muted">空</span>
-                  </span>
                 </template>
                 <template v-else-if="f.type === 'json'">
                   <span class="mono">{{ JSON.stringify(getVal(f)) }}</span>
@@ -93,11 +97,11 @@
       <div class="card modal" role="dialog" aria-modal="true">
         <div class="modal-head">
           <h3>编辑 {{ currentSection.label }}</h3>
-          <span class="edit-count">{{ currentSection.fields.length }} 项配置</span>
+          <span class="edit-count">{{ editableFields.length }} 项可编辑参数</span>
         </div>
         <div v-if="editError" class="modal-error">{{ editError }}</div>
         <div class="edit-fields">
-          <div v-for="f in currentSection.fields" :key="f.key" class="edit-field">
+          <div v-for="f in editableFields" :key="f.key" class="edit-field">
             <label>{{ f.label }}</label>
             <input v-if="f.type === 'string' || f.type === 'number' || f.type === 'text'"
                    :type="f.type === 'number' ? 'number' : 'text'"
@@ -111,8 +115,6 @@
             <select v-else-if="f.type === 'select'" v-model="editForm[f.key]" class="glass-select">
               <option v-for="option in f.options" :key="option" :value="option">{{ option }}</option>
             </select>
-            <input v-else-if="f.type === 'array'"
-                   v-model="editForm[f.key]" class="glass-input" placeholder="逗号分隔多个值" />
           </div>
         </div>
         <div class="modal-actions">
@@ -129,8 +131,11 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { api, setToken } from '../api.js'
+import NumberSetEditor from '../NumberSetEditor.vue'
 
 const config = ref(null)
+const conversations = ref({ groups: [], private_users: [], private_user_details: [] })
+const fieldSaving = ref('')
 const configError = ref('')
 const pendingFileChanges = ref(false)
 const pendingRestart = ref([])
@@ -154,10 +159,10 @@ const sections = [
       { key: 'admin_qq', label: '管理员 QQ', type: 'number' },
       { key: 'darling_qq', label: 'Darling QQ', type: 'number' },
       { key: 'prompts', label: '人设文件', type: 'string' },
-      { key: 'whitelist', label: '白名单', type: 'array' },
-      { key: 'blacklist', label: '默认黑名单（逗号分隔 QQ 号）', type: 'array' },
-      { key: 'auto_start_users', label: '自动启动用户', type: 'array' },
-      { key: 'auto_start_groups', label: '自动启动群', type: 'array' },
+      { key: 'whitelist', label: '白名单', type: 'array', candidate: 'users' },
+      { key: 'blacklist', label: '默认黑名单', type: 'array', candidate: 'users' },
+      { key: 'auto_start_users', label: '自动启动用户', type: 'array', candidate: 'users' },
+      { key: 'auto_start_groups', label: '自动启动群', type: 'array', candidate: 'groups' },
     ]
   },
   { id: 'ai', label: 'AI 参数', color: 'var(--primary)',
@@ -174,7 +179,7 @@ const sections = [
   },
   { id: 'conversation', label: '对话', color: 'var(--success)',
     fields: [
-      { key: 'learner.exclude_users', label: '不参与表达学习的 QQ 号', type: 'array' },
+      { key: 'learner.exclude_users', label: '不参与表达学习的 QQ 号', type: 'array', candidate: 'users' },
       { key: 'conversation.max_history', label: '最大历史轮数', type: 'number' },
       { key: 'conversation.history_token_budget', label: '历史 Token 预算(估算)', type: 'number' },
       { key: 'conversation.quote_after_messages', label: '自动引用兜底阈值(0=不兜底)', type: 'number' },
@@ -217,7 +222,7 @@ const sections = [
       { key: 'proactive.quiet_start', label: '免打扰开始(时)', type: 'number' },
       { key: 'proactive.quiet_end', label: '免打扰结束(时)', type: 'number' },
       { key: 'proactive.check_interval', label: '检查间隔(秒)', type: 'number' },
-      { key: 'proactive.private_users', label: '允许主动发起的私聊用户', type: 'array' },
+      { key: 'proactive.private_users', label: '允许主动发起的私聊用户', type: 'array', candidate: 'users', emptyText: '暂无已开启私聊的用户，可先在对话管理开启，或在下方手动添加 QQ 号' },
       { key: 'proactive.private_interval_secs', label: '私聊主动间隔(秒)', type: 'number' },
     ]
   },
@@ -295,7 +300,7 @@ const sections = [
       { key: 'anti_injection.behavior.reputation_threshold', label: '信誉阈值', type: 'number' },
       { key: 'anti_injection.behavior.auto_ban', label: '自动封禁', type: 'bool' },
       { key: 'anti_injection.behavior.auto_ban_threshold', label: '封禁触发次数', type: 'number' },
-      { key: 'anti_injection.detection_whitelist', label: '检测白名单(不封禁)', type: 'array' },
+      { key: 'anti_injection.detection_whitelist', label: '检测白名单(不封禁)', type: 'array', candidate: 'users' },
     ]
   },
   { id: 'quota', label: '配额', color: 'var(--success)',
@@ -425,6 +430,7 @@ const groupedSections = computed(() => navGroups.map(group => ({
   sections: group.ids.map(id => sections.find(sec => sec.id === id)).filter(Boolean)
 })))
 const currentSectionDesc = computed(() => sectionDescriptions[currentSection.value?.id] || '')
+const editableFields = computed(() => currentSection.value.fields.filter(f => !isArrayField(f)))
 
 function getVal(f) {
   if (!config.value) return null
@@ -437,8 +443,75 @@ function getVal(f) {
   return v
 }
 
+function isArrayField(f) {
+  return f.type === 'array'
+}
+
+function candidatesFor(f) {
+  if (f.candidate === 'groups') {
+    return (conversations.value.groups || []).map(id => ({
+      id: Number(id),
+      name: '群 ' + id,
+      hint: '',
+    }))
+  }
+  if (f.candidate === 'users') {
+    const details = conversations.value.private_user_details
+    if (Array.isArray(details) && details.length) {
+      return details.map(u => {
+        const id = Number(u.user_id)
+        return {
+          id,
+          name: u.display_name || ('QQ ' + id),
+          hint: u.display_name ? ('QQ ' + id) : '',
+        }
+      })
+    }
+    return (conversations.value.private_users || []).map(id => ({
+      id: Number(id),
+      name: 'QQ ' + id,
+      hint: '',
+    }))
+  }
+  return []
+}
+
+function arrayPlaceholder(f) {
+  return f.candidate === 'groups' ? '输入群号添加' : '输入 QQ 号添加'
+}
+
+function setPatchValue(patch, key, value) {
+  const parts = key.split('.')
+  let current = patch
+  for (let i = 0; i < parts.length - 1; i++) {
+    current[parts[i]] = current[parts[i]] || {}
+    current = current[parts[i]]
+  }
+  current[parts[parts.length - 1]] = value
+}
+
+async function saveArrayField(f, ids) {
+  if (fieldSaving.value) return
+  fieldSaving.value = f.key
+  const patch = {}
+  setPatchValue(patch, f.key, ids)
+  try {
+    const result = await api('/api/config', { method: 'PUT', body: JSON.stringify(patch) })
+    const restart = result.restart_required || []
+    applyNotice.value = restart.length
+      ? '已保存。以下配置需重启/专用操作：' + restart.map(x => x.field + '（' + x.reason + '）').join('；')
+      : (result.message || '已保存并应用到运行时。')
+    await load()
+  } catch (e) {
+    applyNotice.value = '保存失败：' + e.message
+    await load()
+  } finally {
+    fieldSaving.value = ''
+  }
+}
+
 function buildEditSnapshot() {
-  return JSON.stringify(currentSection.value.fields.map(f => [f.key, editForm[f.key] ?? null]))
+  return JSON.stringify(editableFields.value.map(f => [f.key, editForm[f.key] ?? null]))
 }
 
 const editDirty = computed(() => showEdit.value && buildEditSnapshot() !== editSnapshot.value)
@@ -447,11 +520,10 @@ function populateEdit() {
   for (const key of Object.keys(editForm)) {
     delete editForm[key]
   }
-  for (const f of currentSection.value.fields) {
+  for (const f of editableFields.value) {
     const v = getVal(f)
     if (v == null) continue
-    editForm[f.key] = f.type === 'array' ? (Array.isArray(v) ? v.join(', ') : String(v))
-      : f.type === 'json' ? JSON.stringify(v, null, 2) : v
+    editForm[f.key] = f.type === 'json' ? JSON.stringify(v, null, 2) : v
   }
   editSnapshot.value = buildEditSnapshot()
   editError.value = ''
@@ -477,6 +549,7 @@ function closeEdit() {
 async function load() {
   configError.value = ''
   try { config.value = await api('/api/config') } catch (e) { configError.value = e.message }
+  try { conversations.value = await api('/api/conversations') } catch {}
   try {
     const s = await api('/api/config/status')
     if (!configError.value) configError.value = s.ok ? '' : (s.error || '未知错误')
@@ -489,7 +562,7 @@ async function saveConfig() {
   if (editBusy.value) return
   editError.value = ''
   const patch = {}
-  for (const f of currentSection.value.fields) {
+  for (const f of editableFields.value) {
     if (editForm[f.key] === undefined) continue
     if (f.type === 'number' && editForm[f.key] === '') continue
     const parts = f.key.split('.')
@@ -502,12 +575,6 @@ async function saveConfig() {
           current[parts[i]] = num
         }
         else if (f.type === 'bool') current[parts[i]] = editForm[f.key] === true || editForm[f.key] === 'true'
-        else if (f.type === 'array') {
-          // 列表字段都是 QQ 号/群号：后端按数字解析，不能原样提交字符串
-          const ids = String(editForm[f.key] ?? '').split(/[,，]/).map(s => s.trim()).filter(Boolean)
-          if (ids.some(id => !/^\d+$/.test(id))) { editError.value = '只能填写数字号码：' + f.label; return }
-          current[parts[i]] = ids.map(Number)
-        }
         else if (f.type === 'json') {
           try { current[parts[i]] = JSON.parse(editForm[f.key]) }
           catch { editError.value = 'JSON 格式错误：' + f.label; return }
@@ -595,6 +662,8 @@ onUnmounted(() => {
 .field-list { display: flex; flex-direction: column; }
 .field-item { display: flex; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
 .field-item:last-child { border-bottom: none; }
+.field-item-array { flex-direction: column; align-items: stretch; gap: 8px; }
+.field-item-array .field-label { width: auto; }
 .field-label { width: 150px; color: var(--text-2); font-weight: 500; flex-shrink: 0; }
 .field-value { flex: 1; display: flex; align-items: center; gap: 6px; }
 .mono { font-family: monospace; font-size: 12px; color: var(--text); }
