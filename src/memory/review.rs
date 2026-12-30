@@ -3,6 +3,12 @@ use tracing::{debug, info, warn};
 use super::operations::{add, memory_content_passes, same_memory_content};
 use super::store::{Importance, MemoryEntry};
 
+/// 取最近 `limit` 条，但保持原来的旧 → 新顺序
+fn recent_tail<T>(items: &[T], limit: usize) -> &[T] {
+    let start = items.len().saturating_sub(limit);
+    &items[start..]
+}
+
 pub(crate) fn auto_summarize(user_id: u64, group_id: u64, history: &[(String, String)]) {
     let threshold = crate::config::get().memory.auto_summarize_threshold;
     if history.len() < threshold {
@@ -13,11 +19,9 @@ pub(crate) fn auto_summarize(user_id: u64, group_id: u64, history: &[(String, St
         return;
     }
 
-    // 构建对话文本（保持完整的对话上下文，用 [bot] 和 [user] 区分发言者）
-    let conversation: Vec<String> = history
+    // 构建对话文本：取最近 10 条，但保持旧 → 新的时间顺序
+    let conversation: Vec<String> = recent_tail(history, 10)
         .iter()
-        .rev()
-        .take(10)
         .map(|(role, content)| {
             let who = if role == "user" { "用户" } else { "bot" };
             format!("[{}] {}", who, content)
@@ -128,12 +132,11 @@ pub(crate) fn ai_review_all() {
             })
             .collect();
 
-        // 获取最近对话历史 (取私聊上下文作为代表)
+        // 获取最近对话历史 (取私聊上下文作为代表)，保持旧 → 新顺序
         let recent_history = crate::read_shared_state(|s| {
-            s.get_history_clone(0, user_id)
+            let history = s.get_history_clone(0, user_id);
+            recent_tail(&history, 8)
                 .iter()
-                .rev()
-                .take(8)
                 .map(|(role, content)| format!("[{}]: {}", role, content))
                 .collect::<Vec<_>>()
         });
@@ -283,5 +286,26 @@ pub(crate) fn ai_review_all() {
                 debug!(user_id, error = %e, "memory: review AI error");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_tail_keeps_chronological_order() {
+        let history = vec![
+            ("user".to_string(), "一".to_string()),
+            ("assistant".to_string(), "二".to_string()),
+            ("user".to_string(), "三".to_string()),
+        ];
+        let tail: Vec<&str> = recent_tail(&history, 2)
+            .iter()
+            .map(|(_, content)| content.as_str())
+            .collect();
+        assert_eq!(tail, vec!["二", "三"]);
+        assert_eq!(recent_tail(&history, 10).len(), 3);
+        assert!(recent_tail(&history, 0).is_empty());
     }
 }

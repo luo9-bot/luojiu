@@ -672,7 +672,8 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
             "../../defaults/core_rules.prompt",
             PREV_CORE_RULES_BEFORE_ACTIVITY,
             PREV_CORE_RULES_BEFORE_BUBBLE_PACING,
-            PREV_CORE_RULES_BEFORE_SPLIT_BUBBLES
+            PREV_CORE_RULES_BEFORE_SPLIT_BUBBLES,
+            PREV_CORE_RULES_BEFORE_ANTI_CONTRARIAN
         ),
         tpl!(
             "voice",
@@ -682,7 +683,8 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
             PREV_VOICE_BEFORE_HAND_FEEL,
             PREV_VOICE_BEFORE_PLAN_COMPLETION,
             PREV_VOICE_BEFORE_BUBBLE_PACING,
-            PREV_VOICE_BEFORE_SPLIT_BUBBLES
+            PREV_VOICE_BEFORE_SPLIT_BUBBLES,
+            PREV_VOICE_BEFORE_ANTI_CONTRARIAN
         ),
         tpl!(
             "task_progress",
@@ -692,7 +694,11 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
         tpl!("crisis_ai_detect", "../../defaults/crisis_ai_detect.prompt"),
         tpl!("memory_review", "../../defaults/memory_review.prompt"),
         tpl!("memory_extract", "../../defaults/memory_extract.prompt"),
-        tpl!("memory_summarize", "../../defaults/memory_summarize.prompt"),
+        tpl!(
+            "memory_summarize",
+            "../../defaults/memory_summarize.prompt",
+            PREV_MEMORY_SUMMARIZE_BEFORE_ROLE_ATTRIBUTION
+        ),
         tpl!("vision_describe", "../../defaults/vision_describe.prompt"),
         tpl!("daily_plan", "../../defaults/daily_plan.prompt"),
         tpl!("weekly_plan", "../../defaults/weekly_plan.prompt"),
@@ -719,7 +725,8 @@ fn defaults() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
             PREV_SELF_REVIEW_BEFORE_BUBBLE_PACING,
             PREV_SELF_REVIEW_BEFORE_REBUTTAL_LIMIT,
             PREV_SELF_REVIEW_BEFORE_REBUTTAL_FLOAT,
-            PREV_SELF_REVIEW_BEFORE_SPLIT_BUBBLES
+            PREV_SELF_REVIEW_BEFORE_SPLIT_BUBBLES,
+            PREV_SELF_REVIEW_BEFORE_ANTI_CONTRARIAN
         ),
     ]
 }
@@ -790,6 +797,22 @@ const PREV_VOICE_BEFORE_SPLIT_BUBBLES: &str =
 /// 上一版内置 `self_review.prompt`（改为保留自然短气泡之前）
 const PREV_SELF_REVIEW_BEFORE_SPLIT_BUBBLES: &str =
     include_str!("../../defaults/legacy/self_review.pre-split-bubbles.prompt");
+
+/// 上一版内置 `core_rules.prompt`（补充不装懂、不扫兴规则之前）
+const PREV_CORE_RULES_BEFORE_ANTI_CONTRARIAN: &str =
+    include_str!("../../defaults/legacy/core_rules.pre-anti-contrarian.prompt");
+
+/// 上一版内置 `voice.prompt`（补充不装懂、不扫兴规则之前）
+const PREV_VOICE_BEFORE_ANTI_CONTRARIAN: &str =
+    include_str!("../../defaults/legacy/voice.pre-anti-contrarian.prompt");
+
+/// 上一版内置 `self_review.prompt`（补充不装懂、不扫兴规则之前）
+const PREV_SELF_REVIEW_BEFORE_ANTI_CONTRARIAN: &str =
+    include_str!("../../defaults/legacy/self_review.pre-anti-contrarian.prompt");
+
+/// 上一版内置 `memory_summarize.prompt`（补充角色归属约束之前）
+const PREV_MEMORY_SUMMARIZE_BEFORE_ROLE_ATTRIBUTION: &str =
+    include_str!("../../defaults/legacy/memory_summarize.pre-role-attribution.prompt");
 
 #[cfg(test)]
 mod tests;
