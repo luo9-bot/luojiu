@@ -365,7 +365,19 @@ fn private_conversation_turns_trim_isolate_and_clear() {
         "时间窗外的历史不该被恢复"
     );
 
+    assert!(
+        db.latest_private_turn_at(7).expect("查询最近活动").is_some(),
+        "有历史时应能读到最近活动时间"
+    );
+    assert!(
+        db.latest_private_turn_at(99).expect("查询最近活动").is_none(),
+        "没有历史时应返回 None"
+    );
     assert_eq!(db.clear_private_turns(7).expect("清空"), 3);
+    assert!(
+        db.latest_private_turn_at(7).expect("查询最近活动").is_none(),
+        "清空历史后不应再读到最近活动时间"
+    );
     let left = db.private_turns_since(0).expect("读取");
     assert_eq!(left.len(), 1, "只该剩下另一个用户的那一条");
     assert!(left.iter().all(|turn| turn.user_id == 8));

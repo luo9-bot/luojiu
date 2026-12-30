@@ -144,6 +144,7 @@ fn run_periodic_maintenance() {
 
     // 回神：兑现她自己留下的想起 + 睡前整理（后台线程）
     crate::logging::spawn(|| {
+        mind::private_proactive::schedule_private_thoughts();
         for (plan, product) in mind::wake_tick() {
             match product {
                 mind::wake::WakeProduct::Idle(turn) => {

@@ -184,6 +184,9 @@ pub(super) fn default_quiet_end() -> u32 {
 pub(super) fn default_check_interval() -> u64 {
     60
 }
+pub(super) fn default_private_proactive_interval() -> u64 {
+    7200
+}
 pub(super) fn default_max_reply_chars() -> usize {
     30
 }

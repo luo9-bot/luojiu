@@ -124,6 +124,14 @@ impl WakePlan {
         self.urgency = urgency;
         self
     }
+
+    /// 这次想起允许她开口吗；私聊目标还须在允许名单内且会话可用
+    pub(crate) fn can_speak(&self) -> bool {
+        self.target_group.is_some()
+            || self
+                .target_user
+                .is_some_and(|uid| crate::mind::private_proactive::allows_private(uid))
+    }
 }
 
 // ── 存储（原子 tmp+rename，中断恢复）────────────────────────────
@@ -197,6 +205,12 @@ pub(crate) fn pending_reasons_for(user_id: u64) -> Vec<String> {
         })
         .map(|p| p.reason)
         .collect()
+}
+
+/// 是否已有指向某个私聊用户的想起，避免重复挂起
+pub(crate) fn has_pending_target(user_id: u64) -> bool {
+    let _guard = STORE_LOCK.lock_recover();
+    load_plans().iter().any(|p| p.target_user == Some(user_id))
 }
 
 // ── 夜间门控：她真的睡了 ────────────────────────────────────────
@@ -284,7 +298,7 @@ pub(crate) fn tick() -> Vec<(WakePlan, WakeProduct)> {
                 }
             }
             WakeKind::Idle => {
-                let allow_speak = plan.target_group.is_some() || plan.target_user.unwrap_or(0) > 0;
+                let allow_speak = plan.can_speak();
                 WakeProduct::Idle(crate::voice::wake_think(&input, allow_speak))
             }
         };
@@ -352,6 +366,26 @@ fn build_wake_input(plan: &WakePlan) -> String {
         let name = crate::person_info::get_display_name(uid, plan.target_group.unwrap_or(0))
             .unwrap_or_else(|| "那个人".to_string());
         sections.push(format!("关于：{name}"));
+        let person = super::persons::get(uid);
+        if person.has_content() {
+            sections.push(format!("# 你对{name}的印象\n{}", person.summary_for_prompt()));
+        }
+        if plan.target_user == Some(uid) {
+            let history = crate::read_shared_state(|s| s.get_history_clone(0, uid));
+            let recent: Vec<String> = history
+                .iter()
+                .rev()
+                .take(6)
+                .rev()
+                .map(|(role, content)| {
+                    let speaker = if role == "user" { "对方" } else { "你" };
+                    format!("{speaker}：{content}")
+                })
+                .collect();
+            if !recent.is_empty() {
+                sections.push(format!("# 你们最近的私聊\n{}", recent.join("\n")));
+            }
+        }
     }
 
     if let Some(open_plans) = crate::schedule::render_open_items(10) {

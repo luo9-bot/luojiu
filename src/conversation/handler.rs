@@ -779,7 +779,8 @@ fn capture_last_plan(group_id: u64, target_user: u64, about_user: u64) {
         .with_urgency(urgency);
     if group_id > 0 {
         plan.target_group = Some(group_id);
-    } else {
+    } else if crate::mind::private_proactive::allows_private(target_user) {
+        // 私聊只有允许名单内、会话可用的用户能收到主动消息；其余只留在心里想想
         plan.target_user = Some(target_user);
     }
     crate::mind::add_wake_plan(plan);

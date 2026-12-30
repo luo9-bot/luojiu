@@ -12,6 +12,7 @@ pub(crate) mod diary;
 pub(crate) mod foraging;
 pub(crate) mod growth_lab;
 pub(crate) mod persons;
+pub(crate) mod private_proactive;
 pub(crate) mod recall;
 pub(crate) mod rebuttal;
 pub(crate) mod security;

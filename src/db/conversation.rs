@@ -74,6 +74,18 @@ impl Db {
         })
     }
 
+    /// 某私聊用户最近一条对话的写入时间（unix 秒）；没有历史返回 `None`
+    pub(crate) fn latest_private_turn_at(&self, user_id: u64) -> Result<Option<u64>, DbError> {
+        self.with_conn(|conn| {
+            let latest: Option<i64> = conn.query_row(
+                "SELECT MAX(created_at) FROM conversation_turn WHERE user_id = ?1",
+                rusqlite::params![user_id],
+                |row| row.get(0),
+            )?;
+            Ok(latest.and_then(|ts| u64::try_from(ts).ok()))
+        })
+    }
+
     /// 清空一个用户的私聊历史，返回删除条数
     ///
     /// `遗忘对话` / `重启对话` / 拉黑都走这里：遗忘必须是真遗忘，

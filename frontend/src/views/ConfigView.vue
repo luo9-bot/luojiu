@@ -217,6 +217,8 @@ const sections = [
       { key: 'proactive.quiet_start', label: '免打扰开始(时)', type: 'number' },
       { key: 'proactive.quiet_end', label: '免打扰结束(时)', type: 'number' },
       { key: 'proactive.check_interval', label: '检查间隔(秒)', type: 'number' },
+      { key: 'proactive.private_users', label: '允许主动发起的私聊用户', type: 'array' },
+      { key: 'proactive.private_interval_secs', label: '私聊主动间隔(秒)', type: 'number' },
     ]
   },
   { id: 'vision', label: '识图', color: 'var(--info)',
@@ -399,7 +401,7 @@ const sectionDescriptions = {
   memory: '长期记忆摘要、过期与遗忘曲线',
   emotion: '情绪衰减与好感判定',
   humanity: '社交电量、昼夜节律、注意力与认知偏差',
-  proactive: '主动发起对话的免打扰时段与检查间隔',
+  proactive: '主动发起私聊的允许名单、间隔与免打扰时段',
   vision: '识图模型、接口地址与图片写入记忆',
   speech: '语音转写服务与大小限制',
   search: '联网搜索工具与代理接口',

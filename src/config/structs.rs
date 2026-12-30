@@ -330,6 +330,12 @@ pub(crate) struct ProactiveConfig {
     pub quiet_end: u32,
     #[serde(default = "default_check_interval")]
     pub check_interval: u64,
+    /// 允许 AI 主动发起私聊的用户 QQ 号列表（空表示关闭）
+    #[serde(default)]
+    pub private_users: Vec<u64>,
+    /// 同一私聊用户两次主动尝试的最小间隔（秒，运行时下限 60）
+    #[serde(default = "default_private_proactive_interval")]
+    pub private_interval_secs: u64,
 }
 
 impl Default for ProactiveConfig {
@@ -338,6 +344,8 @@ impl Default for ProactiveConfig {
             quiet_start: default_quiet_start(),
             quiet_end: default_quiet_end(),
             check_interval: default_check_interval(),
+            private_users: Vec::new(),
+            private_interval_secs: default_private_proactive_interval(),
         }
     }
 }
