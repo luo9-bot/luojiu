@@ -1,4 +1,4 @@
-//! 她对自己说话形状的观察：问句收尾、附和开场与客服腔
+//! 她对自己说话形状的观察：问句收尾、附和开场、客服腔与重复起手语
 //!
 //! "别总反问""要有自己的看法"这两句话早就写在 `defaults/core_rules.prompt` 里了。
 //! 她读得到，但她不知道**这一小段对话里**自己已经连问了三句、连着附和了三句——
@@ -7,6 +7,8 @@
 //! 本模块只做一件事：数她**自己刚说出口的话**的形状，连续到阈值时把这件事当作
 //! 她的体验递回下一轮。感受归她，改不改口也归她：不禁止问句、不改写内容、不参与门控。
 //! 与 `mind/social` 的"你刚说的话没人接"是同一形状的第二个观察。
+
+mod opener;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -136,6 +138,8 @@ pub(crate) struct Shape {
     pub echo_open: bool,
     /// 像在写说明/客服回复（列步骤、给建议）
     pub assistant_tone: bool,
+    /// 首个文字气泡命中的固定起手语
+    opener: Option<&'static str>,
 }
 
 /// 一个会话的连击计数
@@ -147,6 +151,8 @@ pub(crate) struct Habit {
     pub echo_streak: u32,
     #[serde(default)]
     pub assistant_streak: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opener: Option<opener::Run>,
     /// 最后一次观察时刻（unix 秒），用于过期判定
     #[serde(default)]
     pub updated_at: u64,
@@ -189,46 +195,50 @@ pub(crate) fn shape(reply: &str) -> Shape {
             && ECHO_OPENERS
                 .iter()
                 .any(|opener| opening.starts_with(opener)),
+        opener: opener::identify(opening),
         assistant_tone: looks_like_assistant_tone(&segments.join("\n")),
     }
 }
 
-/// 按这一句的形状推进连击；返回计数是否真的动了（没动就不必落盘）
+impl Habit {
+    /// 读观察和接续连击用同一个时间窗口，不能靠一次新发言唤醒过期计数。
+    fn recent(&self, now: u64) -> Option<&Self> {
+        (self.updated_at != 0 && now.saturating_sub(self.updated_at) <= STALE_SECS).then_some(self)
+    }
+
+    fn has_streaks(&self) -> bool {
+        self.question_streak > 0
+            || self.echo_streak > 0
+            || self.assistant_streak > 0
+            || self.opener.is_some()
+    }
+}
+
+/// 有连击就记录本轮时间，连击中断也要落盘；连续普通回复不写盘。
 fn apply(habit: &mut Habit, shape: Shape, now: u64) -> bool {
-    let before = (
-        habit.question_streak,
-        habit.echo_streak,
-        habit.assistant_streak,
-    );
-    habit.question_streak = if shape.question_tail {
-        habit.question_streak.saturating_add(1)
-    } else {
-        0
+    let empty = Habit::default();
+    let last = habit.recent(now).unwrap_or(&empty);
+    let advance = |count: u32, hit: bool| match hit {
+        true => count.saturating_add(1),
+        false => 0,
     };
-    habit.echo_streak = if shape.echo_open {
-        habit.echo_streak.saturating_add(1)
-    } else {
-        0
+    let next = Habit {
+        question_streak: advance(last.question_streak, shape.question_tail),
+        echo_streak: advance(last.echo_streak, shape.echo_open),
+        assistant_streak: advance(last.assistant_streak, shape.assistant_tone),
+        opener: shape
+            .opener
+            .map(|phrase| opener::Run::next(last.opener.as_ref(), phrase)),
+        updated_at: now,
     };
-    habit.assistant_streak = if shape.assistant_tone {
-        habit.assistant_streak.saturating_add(1)
-    } else {
-        0
-    };
-    habit.updated_at = now;
-    (
-        habit.question_streak,
-        habit.echo_streak,
-        habit.assistant_streak,
-    ) != before
+    let persist = habit.has_streaks() || next.has_streaks();
+    *habit = next;
+    persist
 }
 
 /// 把连击渲染成她自己的体验句；没到阈值、或已经过期就什么都不说
 fn render(habit: &Habit, now: u64) -> Option<String> {
-    if habit.updated_at == 0 || now.saturating_sub(habit.updated_at) > STALE_SECS {
-        return None;
-    }
-
+    let habit = habit.recent(now)?;
     let mut lines: Vec<String> = Vec::new();
     if habit.question_streak >= STREAK_THRESHOLD {
         lines.push(format!(
@@ -248,6 +258,7 @@ fn render(habit: &Habit, now: u64) -> Option<String> {
             habit.assistant_streak
         ));
     }
+    lines.extend(habit.opener.as_ref().and_then(opener::Run::observation));
     if lines.is_empty() {
         return None;
     }
@@ -297,7 +308,7 @@ pub(crate) fn observe(scope: Scope, reply: &str) {
     STORE.update_if(|state| {
         let habit = state.habits.entry(scope.key()).or_default();
         if !apply(habit, shape, now) {
-            // 计数没动就不落盘：绝大多数回复都不改变连击
+            // 前后都没有连击，不必落盘
             return None;
         }
         trim(state);
@@ -392,9 +403,73 @@ mod tests {
     }
 
     #[test]
+    fn counts_only_the_first_text_opener_once_per_turn() {
+        let mut habit = Habit::default();
+        apply(
+            &mut habit,
+            shape("[CQ:face,id=1]|^| 说实话我选蓝的\n说实话不贵"),
+            100,
+        );
+        assert!(render(&habit, 100).is_none());
+        apply(&mut habit, shape("说实话，还是有点贵"), 101);
+        assert!(render(&habit, 101).is_none());
+        apply(&mut habit, shape("说实话|^|我也没试过"), 102);
+        let block = render(&habit, 103).expect("三次同样的起手语应该被看见");
+        assert!(block.contains("连着 3 轮都拿「说实话」起头"));
+        assert!(!block.contains("我也没试过"));
+
+        assert!(apply(&mut habit, shape("你说实话啊\n说实话才行"), 104));
+        assert!(render(&habit, 104).is_none());
+        assert!(!apply(&mut habit, shape("等打折吧"), 105));
+    }
+
+    #[test]
+    fn changing_the_opener_restarts_the_run_even_across_reload() {
+        let mut habit = Habit::default();
+        assert!(apply(&mut habit, shape("我觉得蓝的好看"), 100));
+        assert!(apply(&mut habit, shape("我感觉红的更好"), 101));
+        let json = serde_json::to_string(&habit).expect("应能保存起手语");
+        assert!(!json.contains("红的更好"));
+        let mut restored: Habit = serde_json::from_str(&json).expect("应能读取起手语");
+        apply(&mut restored, shape("我感觉挺值的"), 102);
+        assert!(render(&restored, 102).is_none());
+        apply(&mut restored, shape("我感觉能穿"), 103);
+        let block = render(&restored, 104).expect("重载后仍能接着计数");
+        assert!(block.contains("「我感觉」"));
+        assert!(!block.contains("我觉得"));
+        apply(&mut restored, shape("老实说有点小"), 105);
+        assert!(render(&restored, 105).is_none());
+    }
+
+    #[test]
+    fn stale_runs_cannot_resume_with_a_new_reply() {
+        let mut habit = Habit::default();
+        apply(&mut habit, shape("说真的你去吗"), 100);
+        apply(&mut habit, shape("说真的要走了？"), 101);
+        let boundary = 101 + STALE_SECS;
+        apply(&mut habit, shape("说真的你呢"), boundary);
+        let block = render(&habit, boundary).expect("窗口边界仍可接续");
+        assert!(block.contains("问句收尾") && block.contains("「说真的」"));
+        let later = boundary + STALE_SECS + 1;
+        assert!(render(&habit, later).is_none());
+        assert!(apply(&mut habit, shape("说真的几点了？"), later));
+        assert!(render(&habit, later).is_none());
+        assert_eq!(habit.question_streak, 1);
+    }
+
+    #[test]
+    fn only_builtin_phrases_can_enter_the_observation() {
+        let json = r#"{"opener":{"phrase":"说真的，额外的文字","count":3},"updated_at":10}"#;
+        let habit: Habit = serde_json::from_str(json).expect("应能读取状态");
+        assert!(render(&habit, 11).is_none());
+    }
+
+    #[test]
     fn old_state_without_assistant_streak_still_loads() {
         let old = r#"{"question_streak":1,"echo_streak":0,"updated_at":5}"#;
         let habit: Habit = serde_json::from_str(old).expect("旧状态应当能读");
         assert_eq!(habit.assistant_streak, 0);
+        assert!(habit.opener.is_none());
+        assert_eq!(habit.question_streak, 1);
     }
 }
