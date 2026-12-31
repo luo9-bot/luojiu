@@ -222,15 +222,45 @@ fn parse_entries(text: &str) -> Vec<Entry> {
     entries
 }
 
-/// `[2026-12-05 14:30:45]  WARN 余下内容` → (时间, 级别, 余下内容)
+/// 时间戳固定宽度：YYYY-MM-DD HH:MM:SS（东八区本地时间，无括号，与 `logging.rs` 输出一致）
+const TIMESTAMP_LEN: usize = 19;
+
+/// 校验时间戳逐字节形状与年月日时分秒范围
+fn is_timestamp(ts: &str) -> bool {
+    let bytes = ts.as_bytes();
+    if bytes.len() != TIMESTAMP_LEN {
+        return false;
+    }
+    let separators_ok = bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[10] == b' '
+        && bytes[13] == b':'
+        && bytes[16] == b':';
+    let digits_ok = bytes
+        .iter()
+        .enumerate()
+        .all(|(index, byte)| {
+            matches!(index, 4 | 7 | 10 | 13 | 16) || byte.is_ascii_digit()
+        });
+    if !separators_ok || !digits_ok {
+        return false;
+    }
+    let number = |range: std::ops::Range<usize>| ts.get(range)?.parse::<u32>().ok();
+    matches!(number(0..4), Some(year) if year >= 1970)
+        && matches!(number(5..7), Some(month) if (1..=12).contains(&month))
+        && matches!(number(8..10), Some(day) if (1..=31).contains(&day))
+        && matches!(number(11..13), Some(hour) if hour <= 23)
+        && matches!(number(14..16), Some(minute) if minute <= 59)
+        && matches!(number(17..19), Some(second) if second <= 59)
+}
+
+/// `2026-12-05 14:30:45  WARN 余下内容` → (时间, 级别, 余下内容)
 fn parse_header(line: &str) -> Option<(String, String, String)> {
-    let rest = line.strip_prefix('[')?;
-    let (ts, rest) = rest.split_once(']')?;
-    // 固定宽度：YYYY-MM-DD HH:MM:SS
-    if ts.len() != 19 {
+    let ts = line.get(..TIMESTAMP_LEN)?;
+    if !is_timestamp(ts) {
         return None;
     }
-    let rest = rest.trim_start();
+    let rest = line.get(TIMESTAMP_LEN..)?.trim_start();
     let (level, rest) = rest.split_once(char::is_whitespace)?;
     if !LEVELS.contains(&level) {
         return None;
@@ -288,9 +318,10 @@ mod tests {
     #[test]
     fn parses_line_with_target() {
         let entries = parse_entries(
-            "[2026-12-05 14:30:45]  WARN plugin_ai_chat::admin::mod: admin: 跳过非法响应头",
+            "2026-12-05 14:30:45  WARN plugin_ai_chat::admin::mod: admin: 跳过非法响应头",
         );
         assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].ts, "2026-12-05 14:30:45");
         assert_eq!(entries[0].level, "WARN");
         assert_eq!(
             entries[0].target.as_deref(),
@@ -301,10 +332,41 @@ mod tests {
 
     #[test]
     fn parses_legacy_line_without_target() {
-        let entries = parse_entries("[2026-12-05 14:30:45]  INFO plugin: 启动完成");
+        let entries = parse_entries("2026-12-05 14:30:45  INFO plugin: 启动完成");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].target, None);
         assert_eq!(entries[0].message, "plugin: 启动完成");
+    }
+
+    #[test]
+    fn parses_real_plugin_log_lines_from_running_log() {
+        let raw = concat!(
+            "2026-12-31 08:43:32  INFO plugin_ai_chat::memory::review: memory_review: 开始审查所有用户记忆\n",
+            "2026-12-31 09:29:40 DEBUG plugin_ai_chat::emotion::detect: emotion: 分析用户消息 user_id=2109766808\n",
+            "2026-12-31 11:26:29  WARN plugin_ai_chat::admin: admin: 写回响应失败 error=Connection reset by peer",
+        );
+        let entries = parse_entries(raw);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].level, "INFO");
+        assert_eq!(
+            entries[0].target.as_deref(),
+            Some("plugin_ai_chat::memory::review")
+        );
+        assert_eq!(entries[0].message, "memory_review: 开始审查所有用户记忆");
+        assert_eq!(entries[1].level, "DEBUG");
+        assert_eq!(
+            entries[1].target.as_deref(),
+            Some("plugin_ai_chat::emotion::detect")
+        );
+        assert_eq!(entries[2].level, "WARN");
+        assert_eq!(
+            entries[2].target.as_deref(),
+            Some("plugin_ai_chat::admin")
+        );
+        assert_eq!(
+            entries[2].message,
+            "admin: 写回响应失败 error=Connection reset by peer"
+        );
     }
 
     #[test]
@@ -317,7 +379,7 @@ mod tests {
     #[test]
     fn joins_continuation_lines() {
         let entries = parse_entries(
-            "[2026-12-05 14:30:45] ERROR plugin_ai_chat: 写盘失败\n  caused by: 磁盘只读",
+            "2026-12-05 14:30:45 ERROR plugin_ai_chat: 写盘失败\n  caused by: 磁盘只读",
         );
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].target.as_deref(), Some("plugin_ai_chat"));
@@ -327,8 +389,10 @@ mod tests {
     #[test]
     fn ignores_text_that_is_not_a_log_line() {
         assert!(parse_entries("luo9 plugin stdout\nmore output").is_empty());
-        assert!(parse_entries("[short] INFO x").is_empty());
-        assert!(parse_entries("[2026-12-05 14:30:45]  VERBOSE x").is_empty());
+        assert!(parse_entries("2026-12-05 14:30:45  VERBOSE x").is_empty());
+        assert!(parse_entries("[2026-12-05 14:30:45]  INFO plugin_ai_chat: 旧括号格式").is_empty());
+        assert!(parse_entries("2026-12-05 14:30:45  INFO").is_empty());
+        assert!(parse_entries("2026-13-40 14:30:45  INFO x").is_empty());
     }
 
     #[test]
@@ -348,7 +412,7 @@ mod tests {
             crate::util::now_millis()
         ));
         let first = "x".repeat(200);
-        let second = "[2026-12-05 14:30:45]  INFO plugin_ai_chat: hello";
+        let second = "2026-12-05 14:30:45  INFO plugin_ai_chat: hello";
         fs::write(&path, format!("{first}\n{second}\n")).unwrap();
         let (text, truncated) = read_tail(&path, 100).unwrap();
         fs::remove_file(&path).ok();
