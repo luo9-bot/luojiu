@@ -93,9 +93,14 @@ enum Transition {
 }
 
 /// 比较前后状态，得出转变（纯函数，可测）
+///
+/// 第一次看到一个房间（`prev == None`）只建立基线，不是真实状态转变：
+/// 进程刚起来时已经在播的房间不该被当成「刚刚开播」去唤醒或补卡。
 fn transition(prev: Option<&RoomState>, cur: &RoomState) -> Transition {
-    let was_live = prev.map(|p| p.is_live()).unwrap_or(false);
-    match (was_live, cur.is_live()) {
+    let Some(prev) = prev else {
+        return Transition::None;
+    };
+    match (prev.is_live(), cur.is_live()) {
         (false, true) => Transition::WentLive,
         (true, false) => Transition::EndedLive,
         _ => Transition::None,
@@ -512,16 +517,16 @@ fn dispatch_room(
             }
             crate::mind::add_wake_plan(plan);
 
-            // 真正的下播→开播才自动分享卡片；进程刚起来时已经开播的房间不重复发卡
-            if prev.is_some() {
-                share::share_live(room_id, name, state);
-            }
+            // 真正的下播→开播才自动分享卡片（首次观察与重启已开播不触发，由 transition 保证）
+            share::share_live(room_id, name, state);
         }
         Transition::EndedLive => {
+            // 「刚才」用上一次真实在播时的状态，当前 state 已经是在播状态为 0 的快照
+            let before = prev.map(RoomState::brief).unwrap_or_else(|| state.brief());
             let line = format!(
                 "[直播间·{name} {}] 下播了（刚才：{}）",
                 util::hh_mm(now),
-                state.brief()
+                before
             );
             push_sensation(line);
             info!(room_id, name, "world: 下播");
@@ -585,8 +590,8 @@ mod tests {
             transition(Some(&room(true)), &room(false)),
             Transition::EndedLive
         );
-        assert_eq!(transition(None, &room(true)), Transition::WentLive);
-        // 第一次看到一个下播的房间不是事件：她不知道它"刚刚"下播
+        // 第一次看到房间只建立基线：在播不是「刚刚开播」，下播也不是「刚刚下播」
+        assert_eq!(transition(None, &room(true)), Transition::None);
         assert_eq!(transition(None, &room(false)), Transition::None);
         assert_eq!(transition(Some(&room(true)), &room(true)), Transition::None);
     }

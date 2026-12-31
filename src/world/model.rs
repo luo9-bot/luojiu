@@ -43,6 +43,8 @@ const REGULAR_SEEN: u64 = 5;
 const START_DEVIATION_HOURS: f64 = 1.0;
 /// 时长偏离平常多少秒才值得递给她
 const DUR_DEVIATION_SECS: u64 = 1800;
+/// 下播时距离上次在播巡查的最小容忍间隔（秒）：超过说明中间错过了下播
+const END_GAP_MIN_SECS: u64 = 180;
 /// 在线峰值相对平常的比值超出这个区间才递给她
 const PEAK_HI_RATIO: f64 = 1.4;
 const PEAK_LO_RATIO: f64 = 0.6;
@@ -72,8 +74,12 @@ pub(crate) struct SessionRecord {
 /// 一场进行中的直播的累积（现场质感 + 待结算）
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct LiveAccum {
+    /// 真实观察到的开播时刻；0 表示没有观察到开播，只用于现场质感、不落历史
     pub started_at: u64,
     pub title: String,
+    /// 最近一次巡到该房间在播的时刻（0 = 旧数据尚未记录）
+    #[serde(default)]
+    pub last_seen_at: u64,
     /// 开场时的在线（0 = 还没量到）
     pub first_online: u64,
     pub peak_online: u64,
@@ -149,11 +155,15 @@ fn hour_diff(cur: f64, base: f64) -> f64 {
 }
 
 /// 开播时刻的「平常」：(中位数, 下四分位, 上四分位)
+///
+/// 先以第一场为锚把小时展开成跨午夜连续的数值再排序，避免 23:30 与 00:10
+/// 被 0–24 排序拆到两端、把凌晨主播的平常开播时间算成中午。
 fn start_window(hours: &[f64]) -> Option<(f64, f64, f64)> {
-    if hours.is_empty() {
-        return None;
-    }
-    let mut h = hours.to_vec();
+    let anchor = *hours.first()?;
+    let mut h: Vec<f64> = hours
+        .iter()
+        .map(|&value| anchor + hour_diff(value, anchor))
+        .collect();
     h.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let quantile = |p: f64| -> f64 {
         let pos = p * (h.len() as f64 - 1.0);
@@ -289,10 +299,10 @@ impl RoomModel {
         }
         let (med, lo, hi) = start_window(&hours)?;
         let mut s = format!(
-            "平常约 {} 开播（{}~{} 点）",
+            "平常约 {} 开播（{}~{}）",
             hod_to_hhmm(med),
-            lo.floor() as i64,
-            hi.ceil() as i64
+            hod_to_hhmm(lo),
+            hod_to_hhmm(hi)
         );
         if let Some(d) = median_u64(&self.duration_history()) {
             s += &format!("，一般播 {}", fmt_dur(d));
@@ -384,8 +394,32 @@ impl RoomModel {
 
 // ── 结算 ────────────────────────────────────────────────────────
 
+/// 下播结算时刻：距离上次在播巡查太久说明中间错过了下播，不把停机时间算进时长
+fn settle_end_at(live: &LiveAccum, now: u64, tolerance: u64) -> Option<u64> {
+    if live.last_seen_at == 0 || now.saturating_sub(live.last_seen_at) > tolerance {
+        None
+    } else {
+        Some(now)
+    }
+}
+
+/// 下播容忍间隔：至少 180 秒，或三个巡视周期（巡视配置可能调大）
+fn end_gap_tolerance() -> u64 {
+    config::get()
+        .world
+        .poll_interval_secs
+        .max(30)
+        .saturating_mul(3)
+        .max(END_GAP_MIN_SECS)
+}
+
 /// 把一场直播记进历史（可测）：先按「平常」算偏差事实，再入史
+///
+/// 没有观察到开播的累积（`started_at == 0`）只用于现场质感，不伪造场次记录。
 fn settle(room: &mut RoomModel, live: LiveAccum, ended_at: Option<u64>) -> Vec<String> {
+    if live.started_at == 0 {
+        return Vec::new();
+    }
     let mut facts = Vec::new();
     if let Some(end) = ended_at {
         let dur = end.saturating_sub(live.started_at);
@@ -450,6 +484,7 @@ pub(crate) fn note_live_start(room_id: u64, title: &str, now: u64) -> Vec<String
         room.live = Some(LiveAccum {
             started_at: now,
             title: title.to_string(),
+            last_seen_at: now,
             ..Default::default()
         });
         util::save_at(&model_path(), "world_model", m);
@@ -476,10 +511,10 @@ pub(crate) fn note_live_tick(room_id: u64, online: u64, unames: &[String], now: 
         }
         trim_regulars(&mut room.regulars);
 
-        let live = room.live.get_or_insert_with(|| LiveAccum {
-            started_at: now,
-            ..Default::default()
-        });
+        // 没有观察到开播时只建一个未知开播的现场累积（started_at=0），
+        // 用于在线/弹幕质感，下播时不伪造历史场次与时长偏差
+        let live = room.live.get_or_insert_with(LiveAccum::default);
+        live.last_seen_at = now;
         if live.first_online == 0 && online > 0 {
             live.first_online = online;
         }
@@ -517,7 +552,8 @@ pub(crate) fn note_live_end(room_id: u64, now: u64) -> Vec<String> {
         let Some(live) = room.live.take() else {
             return Vec::new();
         };
-        let facts = settle(room, live, Some(now));
+        let ended_at = settle_end_at(&live, now, end_gap_tolerance());
+        let facts = settle(room, live, ended_at);
         util::save_at(&model_path(), "world_model", m);
         facts
     })
@@ -576,7 +612,7 @@ mod tests {
 
     fn session(start_hod: f64, dur_h: f64) -> SessionRecord {
         // 用一个固定基准日把「当天第几小时」换算回时间戳（东八区 2024-01-01 00:00 = 1704038400）
-        let day_start = 1_704_038_400i64 - 8 * 3600; // 东八区当天 00:00 的绝对秒
+        let day_start = 1_704_038_400i64; // 东八区当天 00:00 的绝对秒
         let started = day_start + (start_hod * 3600.0) as i64;
         SessionRecord {
             started_at: started as u64,
@@ -674,6 +710,7 @@ mod tests {
         room.live = Some(LiveAccum {
             started_at: now - 600,
             title: "深夜电台".into(),
+            last_seen_at: now,
             first_online: 800,
             peak_online: 1200,
             danmaku: 10,
@@ -748,5 +785,64 @@ mod tests {
         assert_eq!(regulars.len(), KEEP_REGULARS);
         assert!(regulars.contains_key("u10"), "最活跃的应当留下");
         assert!(!regulars.contains_key("u0"), "最少见的应当淘汰");
+    }
+
+    #[test]
+    fn start_window_wraps_across_midnight() {
+        let (med, lo, hi) = start_window(&[23.5, 23.8, 0.1, 0.3]).expect("非空");
+        assert!(hour_diff(med, 23.9).abs() < 0.3, "中位数应落在午夜附近：{med}");
+        assert!(hour_diff(lo, 23.6).abs() < 0.6, "下四分位：{lo}");
+        assert!(hour_diff(hi, 0.2).abs() < 0.6, "上四分位：{hi}");
+        assert!(
+            start_deviation(0.25, &[23.5, 23.7, 0.0]).is_none(),
+            "零点附近开播不算异常"
+        );
+        let late = start_deviation(4.0, &[23.5, 23.7, 0.0]).expect("凌晨四点明显偏离");
+        assert!(late.contains("晚"), "{late}");
+    }
+
+    #[test]
+    fn rhythm_line_renders_cross_midnight_window() {
+        let mut room = RoomModel::default();
+        for hour in [23.5, 23.8, 0.1, 0.3] {
+            room.sessions.push(session(hour, 1.0));
+        }
+        let line = room.rhythm_line().expect("有作息");
+        assert!(
+            line.contains("23:") || line.contains("00:"),
+            "午夜作息不应算成中午：{line}"
+        );
+    }
+
+    #[test]
+    fn unobserved_live_never_invents_a_session() {
+        let mut room = RoomModel::default();
+        let live = LiveAccum {
+            started_at: 0,
+            peak_online: 900,
+            danmaku: 4,
+            last_seen_at: 100,
+            ..Default::default()
+        };
+        let facts = settle(&mut room, live, Some(200));
+        assert!(facts.is_empty());
+        assert!(room.sessions.is_empty(), "没看到开播就不伪造历史场次");
+    }
+
+    #[test]
+    fn missed_end_across_downtime_does_not_count_downtime() {
+        let live = LiveAccum {
+            started_at: 1000,
+            last_seen_at: 1060,
+            ..Default::default()
+        };
+        assert_eq!(settle_end_at(&live, 1200, 180), Some(1200));
+        assert_eq!(settle_end_at(&live, 9000, 180), None);
+        let legacy = LiveAccum {
+            started_at: 1000,
+            last_seen_at: 0,
+            ..Default::default()
+        };
+        assert_eq!(settle_end_at(&legacy, 9000, 180), None);
     }
 }

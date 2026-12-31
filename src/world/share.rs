@@ -9,10 +9,17 @@
 //! 只在巡视缓存里看到从下播到开播的真实转变时调用；进程刚起来时已经开播的房间
 //! 不重复发卡。发送跑在既有世界巡视线程上，不触碰 1ms 主循环。
 
+use std::time::Instant;
+
 use tracing::{debug, info, warn};
 
 use crate::config;
 use crate::util::{self, is_http_url};
+
+/// 等待开播卡片发送回执的最长时间
+const SEND_RECEIPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// 轮询回执与检查退出信号的间隔
+const SEND_RECEIPT_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// 一个主播在本场开播时的公开信息（只取卡片需要的两个字段）
 struct Anchor {
@@ -100,7 +107,7 @@ pub(crate) fn build_share_json(
         "extra": {
             "app_type": 1,
             "appid": 100951776,
-            "msg_seq": fastrand::u64(..),
+            "msg_seq": fastrand::u32(1..=u32::MAX) as u64,
             "uin": self_qq
         },
         "meta": {
@@ -122,6 +129,59 @@ pub(crate) fn build_share_json(
         "view": "news"
     })
     .to_string()
+}
+
+/// 解析宿主发送回执：只认同一个群里、正文含 JSON 卡片的成功回执
+fn parse_sent_receipt(raw: &str, group_id: u64) -> Option<u64> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let sent = value.get("Sent")?;
+    if sent.get("group_id").and_then(|v| v.as_u64()) != Some(group_id) {
+        return None;
+    }
+    let message = sent.get("message").and_then(|v| v.as_str()).unwrap_or("");
+    if !message.contains("[CQ:json,") {
+        return None;
+    }
+    sent.get("message_id").and_then(|v| v.as_u64())
+}
+
+/// 提交卡片消息并等待宿主回执；返回 NapCat 确认的 message_id
+fn deliver_card(group_id: u64, json: &str) -> Result<u64, String> {
+    let topic = luo9_sdk::bus::Bus::topic(luo9_sdk::send::TOPIC_SENT);
+    let subscriber = topic
+        .subscribe_independent()
+        .map_err(|error| format!("订阅发送回执失败：{error:?}"))?;
+    let result = submit_and_wait(&topic, subscriber, group_id, json);
+    let _ = topic.unsubscribe(subscriber);
+    result
+}
+
+/// 走与普通消息一致的 CQ 字符串发送路径，等待回执（调用方为后台巡视线程）
+fn submit_and_wait(
+    topic: &luo9_sdk::bus::Topic<'_>,
+    subscriber: usize,
+    group_id: u64,
+    json: &str,
+) -> Result<u64, String> {
+    // 清掉订阅时可能带出的旧回执，避免把上一张卡片当成本次结果
+    while topic.pop(subscriber).is_some() {}
+    let card = luo9_sdk::segment::json_card(json).to_cq();
+    if luo9_sdk::Bot::send_group_msg(group_id, util::to_c_string(card)).is_none() {
+        return Err("提交发送请求失败".to_string());
+    }
+    let started = Instant::now();
+    while started.elapsed() < SEND_RECEIPT_TIMEOUT {
+        if let Some(raw) = topic.pop(subscriber) {
+            if let Some(message_id) = parse_sent_receipt(&raw, group_id) {
+                return Ok(message_id);
+            }
+            continue;
+        }
+        if !crate::shutdown::sleep(SEND_RECEIPT_POLL) {
+            break;
+        }
+    }
+    Err("等待发送回执超时".to_string())
 }
 
 /// 开播时：按配置开关把这场的真实信息生成分享卡片并发送
@@ -151,13 +211,15 @@ pub(crate) fn share_live(room_id: u64, name: &str, state: &super::RoomState) {
         cfg.self_qq,
         util::now_secs(),
     );
-    let card = luo9_sdk::segment::json_card(json);
-    if luo9_sdk::Bot::send_group_segments(group_id, vec![card]).is_none() {
-        warn!(room_id, group_id, "world: 开播分享卡片发送失败");
-        return;
+    match deliver_card(group_id, &json) {
+        Ok(message_id) => {
+            info!(room_id, group_id, message_id, title = %state.title, "world: 开播分享卡片已发送");
+            crate::mind::push_acted(format!("在群里分享了直播间：{}", state.brief()));
+        }
+        Err(error) => {
+            warn!(room_id, group_id, %error, "world: 开播分享卡片发送失败");
+        }
     }
-    info!(room_id, group_id, title = %state.title, "world: 开播分享卡片已发送");
-    crate::mind::push_acted(format!("在群里分享了直播间：{}", state.brief()));
 }
 
 #[cfg(test)]
@@ -228,6 +290,10 @@ mod tests {
         assert_eq!(value["extra"]["uin"], 2557657882_u64);
         assert_eq!(value["config"]["ctime"], 1_798_186_527_u64);
         assert_eq!(value["config"]["forward"], 1);
+        let msg_seq = value["extra"]["msg_seq"]
+            .as_u64()
+            .expect("分享卡片带 msg_seq");
+        assert!(msg_seq >= 1 && msg_seq <= u32::MAX as u64, "msg_seq 保持 32 位正整数");
         let token = value["config"]["token"]
             .as_str()
             .expect("分享卡片带 token");
@@ -263,5 +329,21 @@ mod tests {
             second["meta"]["news"]["preview"]
         );
         assert_ne!(first["config"]["ctime"], second["config"]["ctime"]);
+    }
+
+    #[test]
+    fn sent_receipt_only_matches_same_group_json_card() {
+        let raw = r#"{"Sent":{"group_id":427124964,"message_id":123,"message":"[CQ:json,data=%7B%7D]"}}"#;
+        assert_eq!(parse_sent_receipt(raw, 427124964), Some(123));
+        assert_eq!(parse_sent_receipt(raw, 1), None);
+        let text = r#"{"Sent":{"group_id":427124964,"message_id":124,"message":"普通消息"}}"#;
+        assert_eq!(parse_sent_receipt(text, 427124964), None);
+    }
+
+    #[test]
+    fn card_cq_uses_json_segment_and_escapes_parameters() {
+        let cq = luo9_sdk::segment::json_card(r#"{"prompt":"[分享]a,b"}"#).to_cq();
+        assert!(cq.starts_with("[CQ:json,data="), "{cq}");
+        assert!(cq.contains("&#91;分享&#93;") && cq.contains("&#44;"), "{cq}");
     }
 }
